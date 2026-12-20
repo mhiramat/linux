@@ -6,6 +6,7 @@
 #include <linux/slab.h>
 #include <linux/tty.h>
 #include <linux/tty_flip.h>
+#include <linux/workqueue.h>
 #include "chan.h"
 #include <os.h>
 #include <irq_kern.h>
@@ -170,11 +171,54 @@ static void line_timer_cb(struct work_struct *work)
 		chan_interrupt(line, line->read_irq);
 }
 
+/*
+ * Items are added in IRQ context, when free_irq() can't be called, and
+ * removed in process context via workqueue, when it can.
+ * This handles interrupt sources which disappear, and which need to
+ * be permanently disabled.  This is discovered in IRQ context, but
+ * the freeing of the IRQ must be done later.
+ */
+static DEFINE_RAW_SPINLOCK(irqs_to_free_lock);
+static LIST_HEAD(irqs_to_free);
+
+static void free_one_chan_irqs(struct chan *chan)
+{
+	if (chan->input && chan->enabled)
+		um_free_irq(chan->line->read_irq, chan);
+	if (chan->output && chan->enabled && !need_output_blocking())
+		um_free_irq(chan->line->write_irq, chan);
+	chan->enabled = 0;
+}
+
+static void free_irqs_work_fn(struct work_struct *work)
+{
+	struct chan *chan;
+	unsigned long flags;
+
+	for (;;) {
+		raw_spin_lock_irqsave(&irqs_to_free_lock, flags);
+		chan = list_first_entry_or_null(&irqs_to_free,
+						struct chan, free_list);
+		if (chan)
+			list_del_init(&chan->free_list);
+		raw_spin_unlock_irqrestore(&irqs_to_free_lock, flags);
+
+		if (!chan)
+			break;
+
+		free_one_chan_irqs(chan);
+	}
+}
+
+static DECLARE_WORK(free_irqs_work, free_irqs_work_fn);
+
 int enable_chan(struct line *line)
 {
 	struct list_head *ele;
 	struct chan *chan;
 	int err;
+
+	flush_work(&free_irqs_work);
 
 	INIT_DELAYED_WORK(&line->task, line_timer_cb);
 
@@ -203,60 +247,41 @@ int enable_chan(struct line *line)
 
  out_close:
 	close_chan(line);
+	flush_work(&free_irqs_work);
 	return err;
-}
-
-/* Items are added in IRQ context, when free_irq can't be called, and
- * removed in process context, when it can.
- * This handles interrupt sources which disappear, and which need to
- * be permanently disabled.  This is discovered in IRQ context, but
- * the freeing of the IRQ must be done later.
- */
-static DEFINE_RAW_SPINLOCK(irqs_to_free_lock);
-static LIST_HEAD(irqs_to_free);
-
-void free_irqs(void)
-{
-	struct chan *chan;
-	LIST_HEAD(list);
-	struct list_head *ele;
-	unsigned long flags;
-
-	raw_spin_lock_irqsave(&irqs_to_free_lock, flags);
-	list_splice_init(&irqs_to_free, &list);
-	raw_spin_unlock_irqrestore(&irqs_to_free_lock, flags);
-
-	list_for_each(ele, &list) {
-		chan = list_entry(ele, struct chan, free_list);
-
-		if (chan->input && chan->enabled)
-			um_free_irq(chan->line->read_irq, chan);
-		if (chan->output && chan->enabled &&
-		    !need_output_blocking())
-			um_free_irq(chan->line->write_irq, chan);
-		chan->enabled = 0;
-	}
 }
 
 static void close_one_chan(struct chan *chan, int delay_free_irq)
 {
 	unsigned long flags;
+	bool need_work = false;
 
 	if (!chan->opened)
 		return;
 
 	if (delay_free_irq) {
+		if (chan->fd_out != chan->fd_in)
+			os_close_file(chan->fd_out);
+		if (chan->ops->close)
+			(*chan->ops->close)(chan->fd_in, chan->data);
+
+		chan->opened = 0;
+		chan->fd_in = -1;
+		chan->fd_out = -1;
+
 		raw_spin_lock_irqsave(&irqs_to_free_lock, flags);
-		list_add(&chan->free_list, &irqs_to_free);
+		if (chan->enabled && list_empty(&chan->free_list)) {
+			list_add_tail(&chan->free_list, &irqs_to_free);
+			need_work = true;
+		}
 		raw_spin_unlock_irqrestore(&irqs_to_free_lock, flags);
-	} else {
-		if (chan->input && chan->enabled)
-			um_free_irq(chan->line->read_irq, chan);
-		if (chan->output && chan->enabled &&
-		    !need_output_blocking())
-			um_free_irq(chan->line->write_irq, chan);
-		chan->enabled = 0;
+
+		if (need_work)
+			schedule_work(&free_irqs_work);
+		return;
 	}
+
+	free_one_chan_irqs(chan);
 	if (chan->fd_out != chan->fd_in)
 		os_close_file(chan->fd_out);
 	if (chan->ops->close != NULL)
@@ -354,6 +379,7 @@ static void free_one_chan(struct chan *chan)
 	list_del(&chan->list);
 
 	close_one_chan(chan, 0);
+	flush_work(&free_irqs_work);
 
 	if (chan->ops->free != NULL)
 		(*chan->ops->free)(chan->data);
