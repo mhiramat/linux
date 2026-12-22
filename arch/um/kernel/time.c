@@ -8,6 +8,7 @@
  */
 
 #include <linux/clockchips.h>
+#include <linux/export.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
 #include <linux/jiffies.h>
@@ -17,6 +18,7 @@
 #include <linux/threads.h>
 #include <asm/irq.h>
 #include <asm/param.h>
+#include <asm/processor.h>
 #include <kern_util.h>
 #include <os.h>
 #include <skas.h>
@@ -988,6 +990,32 @@ notrace unsigned long long sched_clock(void)
 #endif
 	return (unsigned long long)os_nsecs() - uml_boot_nsecs;
 }
+
+static void delay_nsecs(unsigned long long nsecs)
+{
+	unsigned long long start = os_nsecs();
+
+	while ((unsigned long long)os_nsecs() - start < nsecs)
+		cpu_relax();
+}
+
+void __const_udelay(unsigned long xloops)
+{
+	delay_nsecs(((unsigned long long)xloops * NSEC_PER_SEC) >> 32);
+}
+EXPORT_SYMBOL(__const_udelay);
+
+void __udelay(unsigned long usecs)
+{
+	delay_nsecs((unsigned long long)usecs * NSEC_PER_USEC);
+}
+EXPORT_SYMBOL(__udelay);
+
+void __ndelay(unsigned long nsecs)
+{
+	delay_nsecs(nsecs);
+}
+EXPORT_SYMBOL(__ndelay);
 
 #ifdef CONFIG_UML_TIME_TRAVEL_SUPPORT
 unsigned long calibrate_delay_is_known(void)
