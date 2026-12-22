@@ -13,7 +13,9 @@
 
 #include <asm/types.h>
 #include <asm/page.h>
+#ifdef CONFIG_UML_X86
 #include <asm/segment.h>
+#endif
 #include <sysdep/ptrace_user.h>
 
 struct thread_info {

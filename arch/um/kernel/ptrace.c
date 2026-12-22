@@ -7,7 +7,9 @@
 #include <linux/ptrace.h>
 #include <linux/sched.h>
 #include <linux/uaccess.h>
+#ifdef CONFIG_UML_X86
 #include <asm/ptrace-abi.h>
+#endif
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/syscalls.h>
@@ -41,9 +43,14 @@ void ptrace_disable(struct task_struct *child)
 long arch_ptrace(struct task_struct *child, long request,
 		 unsigned long addr, unsigned long data)
 {
-	int i, ret;
+	int ret;
+#if defined(PTRACE_GETREGS) || defined(PTRACE_SETREGS)
+	int i;
 	unsigned long __user *p = (void __user *)data;
-	void __user *vp = p;
+#endif
+#if defined(PTRACE_GET_THREAD_AREA) || defined(PTRACE_SET_THREAD_AREA)
+	void __user *vp = (void __user *)data;
+#endif
 
 	switch (request) {
 	/* read the word at location addr in the USER area. */
@@ -91,13 +98,16 @@ long arch_ptrace(struct task_struct *child, long request,
 		break;
 	}
 #endif
+#ifdef PTRACE_GET_THREAD_AREA
 	case PTRACE_GET_THREAD_AREA:
 		ret = ptrace_get_thread_area(child, addr, vp);
 		break;
-
+#endif
+#ifdef PTRACE_SET_THREAD_AREA
 	case PTRACE_SET_THREAD_AREA:
 		ret = ptrace_set_thread_area(child, addr, vp);
 		break;
+#endif
 
 	default:
 		ret = ptrace_request(child, request, addr, data);
