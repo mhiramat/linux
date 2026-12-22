@@ -6,9 +6,8 @@
 
 #include <errno.h>
 #include <string.h>
-#include <sys/ptrace.h>
+#include <ptrace_user.h>
 #include <sysdep/ptrace.h>
-#include <sysdep/ptrace_user.h>
 #include <registers.h>
 #include <stdlib.h>
 
@@ -21,9 +20,9 @@ int init_pid_registers(int pid)
 {
 	int err;
 
-	err = ptrace(PTRACE_GETREGS, pid, 0, exec_regs);
+	err = ptrace_getregs(pid, exec_regs);
 	if (err < 0)
-		return -errno;
+		return err;
 
 	err = arch_init_registers(pid);
 	if (err < 0)

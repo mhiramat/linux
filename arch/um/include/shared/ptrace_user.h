@@ -11,5 +11,9 @@
 
 extern int ptrace_getregs(long pid, unsigned long *regs_out);
 extern int ptrace_setregs(long pid, unsigned long *regs_in);
+extern const char *ptrace_reg_name(int idx);
+extern long ptrace_get_syscall_nr(int pid);
+extern int ptrace_set_syscall_nr(int pid, long syscall);
+extern int ptrace_set_syscall_ret(int pid, long ret);
 
 #endif
