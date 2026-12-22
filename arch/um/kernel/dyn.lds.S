@@ -86,7 +86,7 @@ SECTIONS
     *(.gnu.warning)
 
     . = ALIGN(PAGE_SIZE);
-  } =0x90909090
+  }
   . = ALIGN(PAGE_SIZE);
   .syscall_stub : {
 	__syscall_stub_start = .;
