@@ -165,26 +165,32 @@ noinline static void real_init(void)
 			BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
 				 offsetof(struct seccomp_data, nr)),
 
+#if defined(__i386__) || defined(__x86_64__)
+#define STUB_TLS_FILTER_EXTRA 1
+#else
+#define STUB_TLS_FILTER_EXTRA 0
+#endif
 			/* [10-16] Check against permitted syscalls */
 			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_futex,
-				 7, 0),
-			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,__NR_recvmsg,
-				 6, 0),
-			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,__NR_close,
-				 5, 0),
+				 6 + STUB_TLS_FILTER_EXTRA, 0),
+			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_recvmsg,
+				 5 + STUB_TLS_FILTER_EXTRA, 0),
+			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_close,
+				 4 + STUB_TLS_FILTER_EXTRA, 0),
 			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, STUB_MMAP_NR,
-				 4, 0),
+				 3 + STUB_TLS_FILTER_EXTRA, 0),
 			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_munmap,
-				 3, 0),
+				 2 + STUB_TLS_FILTER_EXTRA, 0),
 #ifdef __i386__
 			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_set_thread_area,
 				 2, 0),
-#else
+#elif defined(__x86_64__)
 			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_arch_prctl,
 				 2, 0),
 #endif
 			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_rt_sigreturn,
 				 1, 0),
+#undef STUB_TLS_FILTER_EXTRA
 
 			/* [17] Not one of the permitted syscalls */
 			BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
