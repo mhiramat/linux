@@ -21,13 +21,14 @@
 #include <os.h>
 #include <skas.h>
 #include <linux/delay.h>
+#include <linux/sched/clock.h>
 #include <linux/time-internal.h>
 #include <linux/um_timetravel.h>
 #include <shared/init.h>
 
-#ifdef CONFIG_UML_TIME_TRAVEL_SUPPORT
-#include <linux/sched/clock.h>
+unsigned long long uml_boot_nsecs __ro_after_init;
 
+#ifdef CONFIG_UML_TIME_TRAVEL_SUPPORT
 enum time_travel_mode time_travel_mode;
 EXPORT_SYMBOL_GPL(time_travel_mode);
 
@@ -51,13 +52,6 @@ static struct um_timetravel_schedshm *time_travel_shm;
 static union um_timetravel_schedshm_client *time_travel_shm_client;
 
 unsigned long tt_extra_sched_jiffies;
-
-notrace unsigned long long sched_clock(void)
-{
-	return (unsigned long long)(jiffies - INITIAL_JIFFIES +
-				    tt_extra_sched_jiffies)
-					* (NSEC_PER_SEC / HZ);
-}
 
 static void time_travel_set_time(unsigned long long ns)
 {
@@ -979,6 +973,17 @@ void __init time_init(void)
 {
 	timer_set_signal_handler();
 	late_time_init = um_timer_init;
+}
+
+notrace unsigned long long sched_clock(void)
+{
+#ifdef CONFIG_UML_TIME_TRAVEL_SUPPORT
+	if (time_travel_mode != TT_MODE_OFF)
+		return (unsigned long long)(jiffies - INITIAL_JIFFIES +
+					    tt_extra_sched_jiffies)
+						* (NSEC_PER_SEC / HZ);
+#endif
+	return (unsigned long long)os_nsecs() - uml_boot_nsecs;
 }
 
 #ifdef CONFIG_UML_TIME_TRAVEL_SUPPORT
