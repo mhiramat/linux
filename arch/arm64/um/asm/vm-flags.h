@@ -1,0 +1,9 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef __VM_FLAGS_ARM64_H
+#define __VM_FLAGS_ARM64_H
+
+#define VMA_DATA_DEFAULT_FLAGS	VMA_DATA_FLAGS_NON_EXEC
+#define VMA_STACK_DEFAULT_FLAGS \
+	append_vma_flags(VMA_DATA_FLAGS_NON_EXEC, VMA_GROWSDOWN_BIT)
+
+#endif /* __VM_FLAGS_ARM64_H */

@@ -79,7 +79,8 @@ struct stub_data {
 	struct stub_data_arch arch_data;
 
 	/* Stack for our signal handlers and for calling into . */
-	unsigned char sigstack[UM_KERN_PAGE_SIZE] __aligned(UM_KERN_PAGE_SIZE);
+	unsigned char sigstack[(STUB_DATA_PAGES - 1) * UM_KERN_PAGE_SIZE]
+		__aligned(UM_KERN_PAGE_SIZE);
 };
 
 #endif

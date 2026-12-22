@@ -13,6 +13,8 @@ ifeq ($(SUBARCH),x86)
   else
         KBUILD_DEFCONFIG := i386_defconfig
   endif
+else ifeq ($(SUBARCH),aarch64)
+        KBUILD_DEFCONFIG := arm64_defconfig
 else
         KBUILD_DEFCONFIG := $(SUBARCH)_defconfig
 endif
@@ -28,6 +30,10 @@ HEADER_ARCH 	:= $(SUBARCH)
 
 ifneq ($(filter $(SUBARCH),x86 x86_64 i386),)
 	HEADER_ARCH := x86
+endif
+
+ifneq ($(filter $(SUBARCH),arm64 aarch64),)
+	HEADER_ARCH := arm64
 endif
 
 HOST_DIR := arch/$(HEADER_ARCH)

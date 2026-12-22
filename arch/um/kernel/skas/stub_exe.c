@@ -10,7 +10,7 @@
 
 void _start(void);
 
-noinline static void real_init(void)
+static noinline __used void real_init(void)
 {
 	struct stub_init_data init_data;
 	unsigned long res;
@@ -220,6 +220,21 @@ noinline static void real_init(void)
 	__builtin_unreachable();
 }
 
+#ifdef __aarch64__
+#define __STUB_STR(x) #x
+#define __STUB_XSTR(x) __STUB_STR(x)
+asm(
+	".text\n"
+	".balign 4\n"
+	".globl _start\n"
+	".type _start, @function\n"
+	"_start:\n"
+	"	sub	sp, sp, #" __STUB_XSTR(STUB_SIZE) "\n"
+	"	mov	x29, #0\n"
+	"	b	real_init\n"
+	".size _start, . - _start\n"
+);
+#else
 __attribute__((naked)) void _start(void)
 {
 	/*
@@ -234,3 +249,4 @@ __attribute__((naked)) void _start(void)
 	 */
 	stub_start(real_init);
 }
+#endif

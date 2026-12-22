@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0
+
+START := 0x60000000
+
+KBUILD_CFLAGS += -fno-builtin $(call cc-option,-mbranch-protection=none)
+CHECKFLAGS += -D__aarch64__
+
+ELF_ARCH := aarch64
+ELF_FORMAT := elf64-littleaarch64
+# Little-endian AArch64 NOP (0xd503201f) in linker fill byte order
+ELF_NOP_FILL := 0x1f2003d5
+
+vdso-install-y += arch/arm64/um/vdso/vdso.so.dbg
