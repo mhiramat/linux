@@ -91,6 +91,8 @@ extern unsigned long tt_extra_sched_jiffies;
  */
 void time_travel_ndelay(unsigned long nsec);
 
+extern unsigned long long uml_boot_nsecs;
+
 int um_setup_timer(void);
 
 #endif /* __TIMER_INTERNAL_H__ */

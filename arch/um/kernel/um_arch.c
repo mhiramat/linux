@@ -20,6 +20,7 @@
 #include <linux/suspend.h>
 #include <linux/random.h>
 #include <linux/smp-internal.h>
+#include <linux/time-internal.h>
 
 #include <asm/processor.h>
 #include <asm/cpufeature.h>
@@ -392,6 +393,8 @@ void __init linux_main(int argc, char **argv, char **envp)
 	unsigned long stack;
 	unsigned int i;
 	int add;
+
+	uml_boot_nsecs = os_nsecs();
 
 	for (i = 1; i < argc; i++) {
 		if ((i == 1) && (argv[i][0] == ' '))
