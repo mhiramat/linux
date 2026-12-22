@@ -973,6 +973,9 @@ void __init time_init(void)
 {
 	timer_set_signal_handler();
 	late_time_init = um_timer_init;
+	if (time_travel_mode != TT_MODE_INFCPU &&
+	    time_travel_mode != TT_MODE_EXTERNAL)
+		lpj_fine = NSEC_PER_SEC / HZ;
 }
 
 notrace unsigned long long sched_clock(void)
