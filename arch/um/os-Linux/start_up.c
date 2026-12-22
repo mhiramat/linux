@@ -308,9 +308,8 @@ static bool __init init_seccomp(void)
 				      MAP_SHARED | MAP_ANON, 0, 0);
 
 	/* Use the syscall data area as stack, we just need something */
-	sp = (unsigned long)&seccomp_test_stub_data->syscall_data +
-	     sizeof(seccomp_test_stub_data->syscall_data) -
-	     sizeof(void *);
+	sp = ((unsigned long)&seccomp_test_stub_data->syscall_data +
+	      sizeof(seccomp_test_stub_data->syscall_data)) & ~15UL;
 	pid = clone(seccomp_helper, (void *)sp, CLONE_VFORK | CLONE_VM, NULL);
 
 	if (pid < 0)
