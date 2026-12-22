@@ -8,9 +8,10 @@
 # kernel.
 KCOV_INSTRUMENT                := n
 
-CPPFLAGS_vmlinux.lds := -DSTART=$(LDS_START)		\
-                        -DELF_ARCH=$(LDS_ELF_ARCH)	\
-                        -DELF_FORMAT=$(LDS_ELF_FORMAT)	\
+CPPFLAGS_vmlinux.lds := -DSTART=$(LDS_START)			\
+                        -DELF_ARCH=$(LDS_ELF_ARCH)		\
+                        -DELF_FORMAT=$(LDS_ELF_FORMAT)		\
+                        -DELF_NOP_FILL=$(LDS_ELF_NOP_FILL)	\
 			$(LDS_EXTRA)
 always-$(KBUILD_BUILTIN) := vmlinux.lds
 

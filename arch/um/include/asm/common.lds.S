@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <asm-generic/vmlinux.lds.h>
 
-  .fini      : { *(.fini)    } =0x9090
+  .fini      : { *(.fini)    } =ELF_NOP_FILL
   _etext = .;
   PROVIDE (etext = .);
 

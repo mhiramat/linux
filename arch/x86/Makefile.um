@@ -71,3 +71,5 @@ LINK-y += -m64
 vdso-install-y += arch/x86/um/vdso/vdso.so.dbg
 
 endif
+
+ELF_NOP_FILL := 0x90909090

@@ -71,7 +71,7 @@ SECTIONS
   }
   .init           : {
     KEEP (*(.init))
-  } =0x90909090
+  } =ELF_NOP_FILL
   .plt            : { *(.plt) }
   .text           : {
     _stext = .;
@@ -95,7 +95,7 @@ SECTIONS
   }
   .fini           : {
     KEEP (*(.fini))
-  } =0x90909090
+  } =ELF_NOP_FILL
 
   .kstrtab : { *(.kstrtab) }
 

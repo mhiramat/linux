@@ -118,9 +118,10 @@ CFLAGS_NO_HARDENING := $(call cc-option, -fno-PIC,) $(call cc-option, -fno-pic,)
 	-fno-stack-protector $(call cc-option, -fno-stack-protector-all)
 
 # Options used by linker script
-export LDS_START      := $(START)
-export LDS_ELF_ARCH   := $(ELF_ARCH)
-export LDS_ELF_FORMAT := $(ELF_FORMAT)
+export LDS_START        := $(START)
+export LDS_ELF_ARCH     := $(ELF_ARCH)
+export LDS_ELF_FORMAT   := $(ELF_FORMAT)
+export LDS_ELF_NOP_FILL := $(ELF_NOP_FILL)
 
 # The wrappers will select whether using "malloc" or the kernel allocator.
 LINK_WRAPS = -Wl,--wrap,malloc -Wl,--wrap,free -Wl,--wrap,calloc
