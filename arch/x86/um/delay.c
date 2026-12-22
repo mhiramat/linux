@@ -7,7 +7,10 @@
 #include <linux/export.h>
 #include <linux/kernel.h>
 #include <linux/delay.h>
+#include <linux/time64.h>
 #include <asm/param.h>
+#include <asm/processor.h>
+#include <os.h>
 
 void __delay(unsigned long loops)
 {
@@ -30,28 +33,28 @@ void __delay(unsigned long loops)
 }
 EXPORT_SYMBOL(__delay);
 
-inline void __const_udelay(unsigned long xloops)
+static void delay_nsecs(unsigned long long nsecs)
 {
-	int d0;
+	unsigned long long start = os_nsecs();
 
-	xloops *= 4;
-	asm("mull %%edx"
-		: "=d" (xloops), "=&a" (d0)
-		: "1" (xloops), "0"
-		(loops_per_jiffy * (HZ/4)));
+	while ((unsigned long long)os_nsecs() - start < nsecs)
+		cpu_relax();
+}
 
-	__delay(++xloops);
+void __const_udelay(unsigned long xloops)
+{
+	delay_nsecs(((unsigned long long)xloops * NSEC_PER_SEC) >> 32);
 }
 EXPORT_SYMBOL(__const_udelay);
 
 void __udelay(unsigned long usecs)
 {
-	__const_udelay(usecs * 0x000010c7); /* 2**32 / 1000000 (rounded up) */
+	delay_nsecs((unsigned long long)usecs * NSEC_PER_USEC);
 }
 EXPORT_SYMBOL(__udelay);
 
 void __ndelay(unsigned long nsecs)
 {
-	__const_udelay(nsecs * 0x00005); /* 2**32 / 1000000000 (rounded up) */
+	delay_nsecs(nsecs);
 }
 EXPORT_SYMBOL(__ndelay);
