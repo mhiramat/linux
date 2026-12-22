@@ -748,8 +748,12 @@ void userspace(struct uml_pt_regs *regs)
 void new_thread(void *stack, jmp_buf *buf, void (*handler)(void))
 {
 	(*buf)[0].JB_IP = (unsigned long) handler;
+#ifdef __aarch64__
+	(*buf)[0].JB_SP = ((unsigned long) stack + UM_THREAD_SIZE) & ~15UL;
+#else
 	(*buf)[0].JB_SP = (unsigned long) stack + UM_THREAD_SIZE -
 		sizeof(void *);
+#endif
 }
 
 #define INIT_JMP_NEW_THREAD 0

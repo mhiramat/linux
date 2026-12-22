@@ -74,10 +74,16 @@ static int __init init_syscall_regs(void)
 	syscall_regs[REGS_IP_INDEX] = STUB_CODE +
 		((unsigned long) stub_syscall_handler -
 		 (unsigned long) __syscall_stub_start);
+#ifdef __aarch64__
+	syscall_regs[REGS_SP_INDEX] = (STUB_DATA +
+		offsetof(struct stub_data, sigstack) +
+		sizeof(((struct stub_data *) 0)->sigstack)) & ~15UL;
+#else
 	syscall_regs[REGS_SP_INDEX] = STUB_DATA +
 		offsetof(struct stub_data, sigstack) +
 		sizeof(((struct stub_data *) 0)->sigstack) -
 		sizeof(void *);
+#endif
 
 	return 0;
 }
