@@ -137,6 +137,11 @@ static __always_inline void *get_stub_data(void)
 		   "i" (&fn))
 
 static __always_inline void
+stub_seccomp_save_state(struct stub_data_arch *arch)
+{
+}
+
+static __always_inline void
 stub_seccomp_restore_state(struct stub_data_arch *arch)
 {
 	/*
