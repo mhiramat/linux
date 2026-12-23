@@ -20,10 +20,10 @@
 #define UMID_LEN 64
 
 /* Changed by set_umid, which is run early in boot */
-static char umid[UMID_LEN] = { 0 };
+static char umid[UMID_LEN] __nosavedata = { 0 };
 
 /* Changed by set_uml_dir and make_uml_dir, which are run early in boot */
-static char *uml_dir = UML_DIR;
+static char *uml_dir __nosavedata = UML_DIR;
 
 static int __init make_uml_dir(void)
 {
@@ -248,7 +248,7 @@ int __init set_umid(char *name)
 }
 
 /* Changed in make_umid, which is called during early boot */
-static int umid_setup = 0;
+static int umid_setup __nosavedata = 0;
 
 static int __init make_umid(void)
 {
