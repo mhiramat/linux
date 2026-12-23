@@ -585,7 +585,9 @@ static int um_suspend_enter(suspend_state_t state)
 	 * up on something we actually want to wake up on. All
 	 * timing has also been suspended.
 	 */
+	uml_sched_clock_suspend();
 	um_idle_sleep();
+	uml_sched_clock_resume();
 	return 0;
 }
 

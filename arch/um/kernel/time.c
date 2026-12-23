@@ -26,7 +26,12 @@
 #include <linux/um_timetravel.h>
 #include <shared/init.h>
 
-unsigned long long uml_boot_nsecs __ro_after_init;
+/*
+ * Host monotonic base timestamp for sched_clock(). Must live in writable,
+ * hibernate-saved memory (not __ro_after_init) so hibernation/suspend resume
+ * can re-anchor it against the resuming host's CLOCK_MONOTONIC.
+ */
+unsigned long long uml_boot_nsecs;
 
 #ifdef CONFIG_UML_TIME_TRAVEL_SUPPORT
 enum time_travel_mode time_travel_mode;
@@ -988,6 +993,22 @@ notrace unsigned long long sched_clock(void)
 #endif
 	return (unsigned long long)os_nsecs() - uml_boot_nsecs;
 }
+
+#ifdef CONFIG_PM_SLEEP
+static unsigned long long uml_sched_clock_saved;
+
+notrace void uml_sched_clock_suspend(void)
+{
+	uml_sched_clock_saved = sched_clock();
+}
+
+notrace void uml_sched_clock_resume(void)
+{
+	if (time_travel_mode == TT_MODE_OFF)
+		uml_boot_nsecs = (unsigned long long)os_nsecs() -
+				 uml_sched_clock_saved;
+}
+#endif
 
 #ifdef CONFIG_UML_TIME_TRAVEL_SUPPORT
 unsigned long calibrate_delay_is_known(void)

@@ -20,6 +20,7 @@
 #include <linux/string.h>
 #include <linux/suspend.h>
 #include <linux/syscore_ops.h>
+#include <linux/time-internal.h>
 #include <linux/vmalloc.h>
 #include <linux/workqueue.h>
 
@@ -69,12 +70,14 @@ int uml_unregister_ckpt_notifier(struct notifier_block *nb)
 }
 EXPORT_SYMBOL_GPL(uml_unregister_ckpt_notifier);
 
-void save_processor_state(void)
+void notrace save_processor_state(void)
 {
+	uml_sched_clock_suspend();
 }
 
-void restore_processor_state(void)
+void notrace restore_processor_state(void)
 {
+	uml_sched_clock_resume();
 }
 
 /*

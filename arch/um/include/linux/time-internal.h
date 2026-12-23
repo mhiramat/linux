@@ -93,6 +93,14 @@ void time_travel_ndelay(unsigned long nsec);
 
 extern unsigned long long uml_boot_nsecs;
 
+#ifdef CONFIG_PM_SLEEP
+void uml_sched_clock_suspend(void);
+void uml_sched_clock_resume(void);
+#else
+static inline void uml_sched_clock_suspend(void) { }
+static inline void uml_sched_clock_resume(void) { }
+#endif
+
 int um_setup_timer(void);
 
 #endif /* __TIMER_INTERNAL_H__ */
