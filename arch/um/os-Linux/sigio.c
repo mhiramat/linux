@@ -23,13 +23,13 @@
  * Protected by sigio_lock(), also used by sigio_cleanup, which is an
  * exitcall.
  */
-static struct os_helper_thread *write_sigio_td;
+static struct os_helper_thread *write_sigio_td __nosavedata;
 
-static int epollfd = -1;
+static int epollfd __nosavedata = -1;
 
 #define MAX_EPOLL_EVENTS 64
 
-static struct epoll_event epoll_events[MAX_EPOLL_EVENTS];
+static struct epoll_event epoll_events[MAX_EPOLL_EVENTS] __nosavedata;
 
 static void *write_sigio_thread(void *unused)
 {

@@ -76,4 +76,8 @@ static inline bool um_irq_timetravel_handler_used(void)
 }
 
 void um_free_irq(int irq, void *dev_id);
+#ifdef CONFIG_HIBERNATION
+void um_irq_update_fd(int irq, int new_fd);
+void um_irqs_reinit_epoll(void);
+#endif
 #endif

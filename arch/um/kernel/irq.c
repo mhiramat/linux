@@ -635,6 +635,55 @@ void um_irqs_resume(void)
 	send_sigio_to_self();
 }
 
+#ifdef CONFIG_HIBERNATION
+void um_irq_update_fd(int irq, int new_fd)
+{
+	struct irq_entry *entry;
+	unsigned long flags;
+
+	if (new_fd < 0)
+		return;
+
+	raw_spin_lock_irqsave(&irq_lock, flags);
+	list_for_each_entry(entry, &active_fds, list) {
+		enum um_irq_type t;
+
+		for (t = 0; t < NUM_IRQ_TYPES; t++) {
+			if (!entry->reg[t].events)
+				continue;
+			if (entry->reg[t].irq == irq) {
+				entry->fd = new_fd;
+				goto out;
+			}
+		}
+	}
+out:
+	raw_spin_unlock_irqrestore(&irq_lock, flags);
+}
+
+void um_irqs_reinit_epoll(void)
+{
+	struct irq_entry *entry;
+	unsigned long flags;
+
+	raw_spin_lock_irqsave(&irq_lock, flags);
+	os_reset_epoll();
+	list_for_each_entry(entry, &active_fds, list) {
+		if (entry->fd < 0)
+			continue;
+		os_set_fd_async(entry->fd);
+		update_irq_entry(entry);
+		entry->suspended = false;
+		if (entry->sigio_workaround)
+			__add_sigio_fd(entry->fd);
+	}
+	raw_spin_unlock_irqrestore(&irq_lock, flags);
+
+	irqs_suspended = false;
+	send_sigio_to_self();
+}
+#endif
+
 static int normal_irq_set_wake(struct irq_data *d, unsigned int on)
 {
 	struct irq_entry *entry;

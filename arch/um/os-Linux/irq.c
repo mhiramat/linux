@@ -6,6 +6,7 @@
  */
 
 #include <stdlib.h>
+#include <unistd.h>
 #include <errno.h>
 #include <sys/epoll.h>
 #include <signal.h>
@@ -16,11 +17,11 @@
 
 /* Epoll support */
 
-static int epollfd = -1;
+static int epollfd __nosavedata = -1;
 
 #define MAX_EPOLL_EVENTS 64
 
-static struct epoll_event epoll_events[MAX_EPOLL_EVENTS];
+static struct epoll_event epoll_events[MAX_EPOLL_EVENTS] __nosavedata;
 
 /* Helper to return an Epoll data pointer from an epoll event structure.
  * We need to keep this one on the userspace side to keep includes separate
@@ -59,6 +60,14 @@ int os_event_mask(enum um_irq_type irq_type)
  */
 int os_setup_epoll(void)
 {
+	epollfd = epoll_create(MAX_EPOLL_EVENTS);
+	return epollfd;
+}
+
+int os_reset_epoll(void)
+{
+	if (epollfd >= 0)
+		os_close_file(epollfd);
 	epollfd = epoll_create(MAX_EPOLL_EVENTS);
 	return epollfd;
 }
