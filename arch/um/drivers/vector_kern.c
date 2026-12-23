@@ -67,6 +67,11 @@ static LIST_HEAD(vec_cmd_line);
 static DEFINE_SPINLOCK(vector_devices_lock);
 static LIST_HEAD(vector_devices);
 
+#ifdef CONFIG_HIBERNATION
+#define MAX_RESUME_VEC_DEVS 4
+static char resume_vec_args[MAX_RESUME_VEC_DEVS][512] __nosavedata;
+#endif
+
 static int driver_registered;
 
 static void vector_eth_configure(int n, struct arglist *def);
@@ -812,9 +817,75 @@ static int vector_remove(int n, char **error_out)
  * add them to a list
  */
 
+#ifdef CONFIG_HIBERNATION
+static int vector_net_open(struct net_device *dev);
+static int vector_net_close(struct net_device *dev);
+
+static int vector_pm_freeze(struct device *dev)
+{
+	struct vector_device *vdev = dev_get_drvdata(dev);
+	struct net_device *netdev;
+	struct vector_private *vp;
+
+	if (!vdev || !vdev->dev)
+		return 0;
+
+	netdev = vdev->dev;
+	vp = netdev_priv(netdev);
+	if (netif_running(netdev) && vp->opened) {
+		netif_device_detach(netdev);
+		vector_net_close(netdev);
+	}
+	return 0;
+}
+
+static int vector_pm_restore(struct device *dev)
+{
+	struct vector_device *vdev = dev_get_drvdata(dev);
+	struct net_device *netdev;
+	struct vector_private *vp;
+	int err = 0;
+
+	if (!vdev || !vdev->dev)
+		return 0;
+
+	netdev = vdev->dev;
+	vp = netdev_priv(netdev);
+	if (!netif_running(netdev))
+		return 0;
+
+	if (vdev->unit >= 0 && vdev->unit < MAX_RESUME_VEC_DEVS &&
+	    resume_vec_args[vdev->unit][0] != '\0') {
+		struct arglist *parsed =
+			uml_parse_vector_ifspec(resume_vec_args[vdev->unit]);
+		if (parsed) {
+			vp->parsed = parsed;
+			vp->options = get_transport_options(parsed);
+		}
+	}
+
+	err = vector_net_open(netdev);
+	if (err) {
+		netdev_err(netdev, "vector_pm_restore: reopen failed: %d\n", err);
+		return err;
+	}
+	netif_device_attach(netdev);
+	return 0;
+}
+
+static const struct dev_pm_ops vector_pm_ops = {
+	.freeze = vector_pm_freeze,
+	.thaw = vector_pm_restore,
+	.restore = vector_pm_restore,
+};
+#endif
+
 static struct platform_driver uml_net_driver = {
 	.driver = {
 		.name = DRIVER_NAME,
+#ifdef CONFIG_HIBERNATION
+		.pm = &vector_pm_ops,
+#endif
 	},
 };
 
@@ -1159,12 +1230,19 @@ static int vector_net_close(struct net_device *dev)
 	vp->bpf = NULL;
 	kfree(vp->fds->remote_addr);
 	kfree(vp->transport_data);
+	vp->transport_data = NULL;
 	kfree(vp->header_rxbuffer);
+	vp->header_rxbuffer = NULL;
 	kfree(vp->header_txbuffer);
-	if (vp->rx_queue != NULL)
+	vp->header_txbuffer = NULL;
+	if (vp->rx_queue != NULL) {
 		destroy_queue(vp->rx_queue);
-	if (vp->tx_queue != NULL)
+		vp->rx_queue = NULL;
+	}
+	if (vp->tx_queue != NULL) {
 		destroy_queue(vp->tx_queue);
+		vp->tx_queue = NULL;
+	}
 	kfree(vp->fds);
 	vp->fds = NULL;
 	vp->in_error = false;
@@ -1740,6 +1818,10 @@ static int __init vector_setup(char *str)
 	new->unit = n;
 	new->arguments = str;
 	list_add_tail(&new->list, &vec_cmd_line);
+#ifdef CONFIG_HIBERNATION
+	if (n >= 0 && n < MAX_RESUME_VEC_DEVS)
+		strscpy(resume_vec_args[n], str, sizeof(resume_vec_args[n]));
+#endif
 	return 1;
 }
 
