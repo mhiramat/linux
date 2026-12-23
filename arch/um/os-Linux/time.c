@@ -12,6 +12,7 @@
 #include <signal.h>
 #include <time.h>
 #include <sys/signalfd.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <kern_util.h>
 #include <os.h>
@@ -19,7 +20,9 @@
 #include <string.h>
 #include "internal.h"
 
-static timer_t event_high_res_timer[CONFIG_NR_CPUS] __nosavedata = { 0 };
+static int event_high_res_timer[CONFIG_NR_CPUS] __nosavedata = {
+	[0 ... CONFIG_NR_CPUS - 1] = -1,
+};
 
 static inline long long timespec_to_ns(const struct timespec *ts)
 {
@@ -44,7 +47,7 @@ long long os_persistent_clock_emulation(void)
 int os_timer_create(void)
 {
 	int cpu = uml_curr_cpu();
-	timer_t *t = &event_high_res_timer[cpu];
+	int *t = &event_high_res_timer[cpu];
 	struct sigevent sev = {
 		.sigev_notify = SIGEV_THREAD_ID,
 		.sigev_signo = SIGALRM,
@@ -52,7 +55,7 @@ int os_timer_create(void)
 		.sigev_notify_thread_id = gettid(),
 	};
 
-	if (timer_create(CLOCK_MONOTONIC, &sev, t) == -1)
+	if (syscall(__NR_timer_create, CLOCK_MONOTONIC, &sev, t) == -1)
 		return -1;
 
 	return 0;
@@ -68,7 +71,7 @@ int os_timer_set_interval(int cpu, unsigned long long nsecs)
 	its.it_interval.tv_sec = nsecs / UM_NSEC_PER_SEC;
 	its.it_interval.tv_nsec = nsecs % UM_NSEC_PER_SEC;
 
-	if (timer_settime(event_high_res_timer[cpu], 0, &its, NULL) == -1)
+	if (syscall(__NR_timer_settime, event_high_res_timer[cpu], 0, &its, NULL) == -1)
 		return -errno;
 
 	return 0;
@@ -84,7 +87,7 @@ int os_timer_one_shot(int cpu, unsigned long long nsecs)
 		.it_interval.tv_nsec = 0, // we cheat here
 	};
 
-	timer_settime(event_high_res_timer[cpu], 0, &its, NULL);
+	syscall(__NR_timer_settime, event_high_res_timer[cpu], 0, &its, NULL);
 	return 0;
 }
 
@@ -97,7 +100,8 @@ void os_timer_disable(int cpu)
 	struct itimerspec its;
 
 	memset(&its, 0, sizeof(struct itimerspec));
-	timer_settime(event_high_res_timer[cpu], 0, &its, NULL);
+	if (event_high_res_timer[cpu] >= 0)
+		syscall(__NR_timer_settime, event_high_res_timer[cpu], 0, &its, NULL);
 }
 
 long long os_nsecs(void)
@@ -108,11 +112,14 @@ long long os_nsecs(void)
 	return timespec_to_ns(&ts);
 }
 
-static __thread int wake_signals;
+static __thread int wake_signals = -1;
 
 void os_idle_prepare(void)
 {
 	sigset_t set;
+
+	if (wake_signals >= 0)
+		close(wake_signals);
 
 	sigemptyset(&set);
 	sigaddset(&set, SIGALRM);
@@ -149,8 +156,11 @@ void os_idle_sleep(void)
 	 * Because disabling IRQs does not block SIGALRM, it is also
 	 * necessary to check for any pending timer alarms.
 	 */
-	if (!uml_need_resched() && !timer_alarm_pending())
+	if (!uml_need_resched() && !timer_alarm_pending()) {
+		if (wake_signals < 0)
+			os_idle_prepare();
 		os_poll(1, &wake_signals);
+	}
 
 	/* Restore the signal mask. */
 	sigprocmask(SIG_UNBLOCK, &set, NULL);
