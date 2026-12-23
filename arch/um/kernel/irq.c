@@ -12,6 +12,7 @@
 #include <linux/interrupt.h>
 #include <linux/kernel_stat.h>
 #include <linux/module.h>
+#include <linux/rcupdate.h>
 #include <linux/sched.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
@@ -49,6 +50,7 @@ struct irq_reg {
 
 struct irq_entry {
 	struct list_head list;
+	struct rcu_head rcu;
 	int fd;
 	struct irq_reg reg[NUM_IRQ_TYPES];
 	bool suspended;
@@ -167,11 +169,12 @@ static void sigio_reg_handler(int idx, struct irq_entry *entry, enum um_irq_type
 			      bool timetravel_handlers_only)
 {
 	struct irq_reg *reg = &entry->reg[t];
+	int events = READ_ONCE(reg->events);
 
-	if (!reg->events)
+	if (!events)
 		return;
 
-	if (os_epoll_triggered(idx, reg->events) <= 0)
+	if (os_epoll_triggered(idx, events) <= 0)
 		return;
 
 	if (irq_do_timetravel_handler(entry, t))
@@ -346,7 +349,7 @@ already:
 	irq_entry->reg[type].id = dev_id;
 	irq_entry->reg[type].irq = irq;
 	irq_entry->reg[type].active = true;
-	irq_entry->reg[type].events = events;
+	WRITE_ONCE(irq_entry->reg[type].events, events);
 
 #ifdef CONFIG_UML_TIME_TRAVEL_SUPPORT
 	if (um_irq_timetravel_handler_used()) {
@@ -373,12 +376,18 @@ void free_irq_by_fd(int fd)
 {
 	struct irq_entry *to_free;
 	unsigned long flags;
+	enum um_irq_type i;
 
 	raw_spin_lock_irqsave(&irq_lock, flags);
 	to_free = get_irq_entry_by_fd(fd);
+	if (to_free) {
+		for (i = 0; i < NUM_IRQ_TYPES; i++)
+			WRITE_ONCE(to_free->reg[i].events, 0);
+	}
 	remove_irq_entry(to_free, true);
 	raw_spin_unlock_irqrestore(&irq_lock, flags);
-	kfree(to_free);
+	if (to_free)
+		kfree_rcu(to_free, rcu);
 }
 EXPORT_SYMBOL(free_irq_by_fd);
 
@@ -402,14 +411,15 @@ static void free_irq_by_irq_and_dev(unsigned int irq, void *dev)
 				continue;
 
 			os_del_epoll_fd(entry->fd);
-			reg->events = 0;
+			WRITE_ONCE(reg->events, 0);
 			to_free = update_or_remove_irq_entry(entry);
 			goto out;
 		}
 	}
 out:
 	raw_spin_unlock_irqrestore(&irq_lock, flags);
-	kfree(to_free);
+	if (to_free)
+		kfree_rcu(to_free, rcu);
 }
 
 void deactivate_fd(int fd, int irqnum)
@@ -429,13 +439,14 @@ void deactivate_fd(int fd, int irqnum)
 		if (!entry->reg[i].events)
 			continue;
 		if (entry->reg[i].irq == irqnum)
-			entry->reg[i].events = 0;
+			WRITE_ONCE(entry->reg[i].events, 0);
 	}
 
 	entry = update_or_remove_irq_entry(entry);
 out:
 	raw_spin_unlock_irqrestore(&irq_lock, flags);
-	kfree(entry);
+	if (entry)
+		kfree_rcu(entry, rcu);
 
 	ignore_sigio_fd(fd);
 }
