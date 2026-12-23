@@ -724,3 +724,17 @@ void *os_mremap_rw_shared(void *old_addr, size_t old_size, size_t new_size)
 
 	return res;
 }
+
+int os_rename_file(const char *oldpath, const char *newpath)
+{
+	if (rename(oldpath, newpath) < 0)
+		return -errno;
+	return 0;
+}
+
+int os_unlink_file(const char *path)
+{
+	if (unlink(path) < 0)
+		return -errno;
+	return 0;
+}
