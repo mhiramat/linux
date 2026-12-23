@@ -19,7 +19,7 @@
 #include <string.h>
 #include "internal.h"
 
-static timer_t event_high_res_timer[CONFIG_NR_CPUS] = { 0 };
+static timer_t event_high_res_timer[CONFIG_NR_CPUS] __nosavedata = { 0 };
 
 static inline long long timespec_to_ns(const struct timespec *ts)
 {
