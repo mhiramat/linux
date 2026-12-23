@@ -19,12 +19,23 @@
 #include <linux/fs_context.h>
 #include <linux/fs_parser.h>
 #include <linux/namei.h>
+#include <linux/notifier.h>
+#include <linux/suspend.h>
+#include <linux/atomic.h>
 #include "hostfs.h"
 #include <init.h>
 #include <kern.h>
 
+#ifdef CONFIG_HIBERNATION
+extern int uml_register_ckpt_notifier(struct notifier_block *nb);
+extern int uml_unregister_ckpt_notifier(struct notifier_block *nb);
+#endif
+
 struct hostfs_fs_info {
 	char *host_root_path;
+	char *sub_path;
+	struct list_head sb_list;
+	struct super_block *sb;
 };
 
 struct hostfs_inode_info {
@@ -34,7 +45,15 @@ struct hostfs_inode_info {
 	struct mutex open_mutex;
 	dev_t dev;
 	struct hostfs_timespec btime;
+	char *orphan_path;
 };
+
+static DEFINE_MUTEX(hostfs_sb_lock);
+static LIST_HEAD(hostfs_sb_list);
+static atomic64_t hostfs_orphan_seq = ATOMIC64_INIT(0);
+
+#define HOSTFS_ORPHAN_DIR	".minc-orphan"
+#define HOSTFS_DELETED_PREFIX	".hostfs_deleted_"
 
 static inline struct hostfs_inode_info *HOSTFS_I(struct inode *inode)
 {
@@ -46,7 +65,9 @@ static inline struct hostfs_inode_info *HOSTFS_I(struct inode *inode)
 static struct kmem_cache *hostfs_inode_cache;
 
 /* Changed in hostfs_args before the kernel starts running */
-static char *root_ino = "";
+static char root_ino_buf[PATH_MAX];
+static char *root_ino = root_ino_buf;
+static char resume_hostfs_root[PATH_MAX] __nosavedata;
 static int append = 0;
 
 static const struct inode_operations hostfs_iops;
@@ -62,8 +83,10 @@ static int __init hostfs_args(char *options, int *add)
 	ptr = strchr(options, ',');
 	if (ptr != NULL)
 		*ptr++ = '\0';
-	if (*options != '\0')
-		root_ino = options;
+	if (*options != '\0') {
+		strscpy(root_ino_buf, options, sizeof(root_ino_buf));
+		strscpy(resume_hostfs_root, options, sizeof(resume_hostfs_root));
+	}
 
 	options = ptr;
 	while (options) {
@@ -111,9 +134,32 @@ static char *__dentry_name(struct dentry *dentry, char *name)
 	return name;
 }
 
+static char *orphan_full_name(struct inode *ino)
+{
+	struct hostfs_inode_info *hi = HOSTFS_I(ino);
+	struct hostfs_fs_info *fsi = ino->i_sb->s_fs_info;
+	char *name;
+
+	if (!hi->orphan_path)
+		return NULL;
+
+	name = __getname();
+	if (!name)
+		return NULL;
+
+	snprintf(name, PATH_MAX, "%s%s", fsi->host_root_path, hi->orphan_path);
+	return name;
+}
+
 static char *dentry_name(struct dentry *dentry)
 {
-	char *name = __getname();
+	struct inode *ino = d_inode(dentry);
+	char *name;
+
+	if (ino && HOSTFS_I(ino)->orphan_path)
+		return orphan_full_name(ino);
+
+	name = __getname();
 	if (!name)
 		return NULL;
 
@@ -124,6 +170,9 @@ static char *inode_name(struct inode *ino)
 {
 	struct dentry *dentry;
 	char *name;
+
+	if (HOSTFS_I(ino)->orphan_path)
+		return orphan_full_name(ino);
 
 	dentry = d_find_alias(ino);
 	if (!dentry)
@@ -219,6 +268,7 @@ static struct inode *hostfs_alloc_inode(struct super_block *sb)
 	hi->fd = -1;
 	hi->mode = 0;
 	hi->dev = 0;
+	hi->orphan_path = NULL;
 	inode_init_once(&hi->vfs_inode);
 	mutex_init(&hi->open_mutex);
 	return &hi->vfs_inode;
@@ -226,12 +276,25 @@ static struct inode *hostfs_alloc_inode(struct super_block *sb)
 
 static void hostfs_evict_inode(struct inode *inode)
 {
+	struct hostfs_inode_info *hi = HOSTFS_I(inode);
+
 	truncate_inode_pages_final(&inode->i_data);
 	clear_inode(inode);
-	if (HOSTFS_I(inode)->fd != -1) {
-		close_file(&HOSTFS_I(inode)->fd);
-		HOSTFS_I(inode)->fd = -1;
-		HOSTFS_I(inode)->dev = 0;
+	if (hi->fd != -1) {
+		close_file(&hi->fd);
+		hi->fd = -1;
+		hi->dev = 0;
+	}
+	if (hi->orphan_path != NULL) {
+		struct hostfs_fs_info *fsi = inode->i_sb->s_fs_info;
+		char *full = kasprintf(GFP_KERNEL, "%s%s",
+				       fsi->host_root_path, hi->orphan_path);
+		if (full) {
+			unlink_file(full);
+			kfree(full);
+		}
+		kfree(hi->orphan_path);
+		hi->orphan_path = NULL;
 	}
 }
 
@@ -285,6 +348,12 @@ static int hostfs_readdir(struct file *file, struct dir_context *ctx)
 	next = ctx->pos;
 	seek_dir(dir, next);
 	while ((name = read_dir(dir, &next, &ino, &len, &type)) != NULL) {
+		if (!strcmp(name, HOSTFS_ORPHAN_DIR) ||
+		    !strncmp(name, HOSTFS_DELETED_PREFIX,
+			     strlen(HOSTFS_DELETED_PREFIX))) {
+			ctx->pos = next;
+			continue;
+		}
 		if (!dir_emit(ctx, name, len, ino, type))
 			break;
 		ctx->pos = next;
@@ -657,6 +726,110 @@ static int hostfs_link(struct dentry *to, struct inode *ino,
 	return err;
 }
 
+/*
+ * If a regular file is still open on the host when unlinked (or overwritten
+ * via rename), move it to a hidden orphan path instead of unlinking it so
+ * checkpoint/restore can reopen the host FD. hostfs_evict_inode() unlinks
+ * the orphan file once the last reference closes.
+ */
+static int hostfs_orphan_open_file(struct dentry *dentry, const char *file)
+{
+	struct inode *target = d_inode(dentry);
+	struct hostfs_fs_info *fsi = dentry->d_sb->s_fs_info;
+	struct hostfs_inode_info *hi;
+	const char *root = fsi->host_root_path;
+	size_t root_len = strlen(root);
+	char *orphan_dir = NULL;
+	char *dst = NULL;
+	char *rel = NULL;
+	u64 seq;
+	int err;
+
+	if (!target || !S_ISREG(target->i_mode))
+		return 1;
+
+	hi = HOSTFS_I(target);
+	if (hi->fd == -1 || hi->orphan_path != NULL || target->i_nlink > 1)
+		return 1;
+
+	seq = atomic64_inc_return(&hostfs_orphan_seq);
+
+	/*
+	 * Prefer placing orphans inside <root>root/.minc-orphan when the file
+	 * lives under MINCS's OverlayFS mountpoint (<root>root/) so rename()
+	 * stays on the same filesystem (no EXDEV) and materializes inside
+	 * storage/.minc-orphan/.
+	 */
+	if (!strncmp(file, root, root_len) &&
+	    !strncmp(file + root_len, "root/", 5)) {
+		orphan_dir = kasprintf(GFP_KERNEL, "%sroot/%s",
+				       root, HOSTFS_ORPHAN_DIR);
+		rel = kasprintf(GFP_KERNEL, "root/%s/%llu-%llu",
+				HOSTFS_ORPHAN_DIR, seq,
+				(unsigned long long)target->i_ino);
+	} else {
+		orphan_dir = kasprintf(GFP_KERNEL, "%s%s",
+				       root, HOSTFS_ORPHAN_DIR);
+		rel = kasprintf(GFP_KERNEL, "%s/%llu-%llu",
+				HOSTFS_ORPHAN_DIR, seq,
+				(unsigned long long)target->i_ino);
+	}
+	if (!orphan_dir || !rel) {
+		kfree(orphan_dir);
+		kfree(rel);
+		return 1;
+	}
+
+	do_mkdir(orphan_dir, 0700);
+	dst = kasprintf(GFP_KERNEL, "%s%s", root, rel);
+	if (!dst) {
+		kfree(orphan_dir);
+		kfree(rel);
+		return 1;
+	}
+
+	err = rename_file((char *)file, dst);
+	kfree(orphan_dir);
+	kfree(dst);
+
+	if (err == -EXDEV) {
+		/*
+		 * File resides on a nested bind mount; fall back to hidden
+		 * same-directory rename so it stays on the same mountpoint.
+		 */
+		const char *slash = strrchr(file, '/');
+
+		kfree(rel);
+		rel = NULL;
+		if (slash && !strncmp(file, root, root_len) &&
+		    slash >= file + root_len - 1) {
+			size_t dir_rel_len = (size_t)(slash - (file + root_len) + 1);
+			if (slash < file + root_len)
+				dir_rel_len = 0;
+			rel = kasprintf(GFP_KERNEL, "%.*s%s%llu-%llu",
+					(int)dir_rel_len, file + root_len,
+					HOSTFS_DELETED_PREFIX, seq,
+					(unsigned long long)target->i_ino);
+			if (rel) {
+				dst = kasprintf(GFP_KERNEL, "%s%s", root, rel);
+				if (dst) {
+					err = rename_file((char *)file, dst);
+					kfree(dst);
+				} else {
+					err = -ENOMEM;
+				}
+			}
+		}
+	}
+
+	if (err == 0 && rel) {
+		hi->orphan_path = rel;
+		return 0;
+	}
+	kfree(rel);
+	return 1;
+}
+
 static int hostfs_unlink(struct inode *ino, struct dentry *dentry)
 {
 	char *file;
@@ -668,7 +841,10 @@ static int hostfs_unlink(struct inode *ino, struct dentry *dentry)
 	if ((file = dentry_name(dentry)) == NULL)
 		return -ENOMEM;
 
-	err = unlink_file(file);
+	if (hostfs_orphan_open_file(dentry, file) == 0)
+		err = 0;
+	else
+		err = unlink_file(file);
 	__putname(file);
 	return err;
 }
@@ -764,6 +940,10 @@ static int hostfs_rename2(const struct mnt_idmap *idmap,
 		__putname(old_name);
 		return -ENOMEM;
 	}
+	if (!(flags & (RENAME_NOREPLACE | RENAME_EXCHANGE)) &&
+	    d_really_is_positive(new_dentry))
+		hostfs_orphan_open_file(new_dentry, new_name);
+
 	if (!flags)
 		err = rename_file(old_name, new_name);
 	else
@@ -963,6 +1143,11 @@ static int hostfs_fill_super(struct super_block *sb, struct fs_context *fc)
 	if (sb->s_root == NULL)
 		return -ENOMEM;
 
+	fsi->sb = sb;
+	mutex_lock(&hostfs_sb_lock);
+	list_add_tail(&fsi->sb_list, &hostfs_sb_list);
+	mutex_unlock(&hostfs_sb_lock);
+
 	return 0;
 }
 
@@ -997,6 +1182,15 @@ static int hostfs_parse_param(struct fs_context *fc, struct fs_parameter *param)
 			return -ENOMEM;
 		kfree(fsi->host_root_path);
 		fsi->host_root_path = tmp_root;
+		{
+			char *tmp_sub = kasprintf(GFP_KERNEL, "%s%s",
+						  fsi->sub_path ? fsi->sub_path : "",
+						  host_root);
+			if (tmp_sub) {
+				kfree(fsi->sub_path);
+				fsi->sub_path = tmp_sub;
+			}
+		}
 		break;
 	}
 
@@ -1017,6 +1211,15 @@ static int hostfs_parse_monolithic(struct fs_context *fc, void *data)
 		return -ENOMEM;
 	kfree(fsi->host_root_path);
 	fsi->host_root_path = tmp_root;
+	{
+		char *tmp_sub = kasprintf(GFP_KERNEL, "%s%s",
+					  fsi->sub_path ? fsi->sub_path : "",
+					  host_root);
+		if (tmp_sub) {
+			kfree(fsi->sub_path);
+			fsi->sub_path = tmp_sub;
+		}
+	}
 	return 0;
 }
 
@@ -1033,6 +1236,7 @@ static void hostfs_fc_free(struct fs_context *fc)
 		return;
 
 	kfree(fsi->host_root_path);
+	kfree(fsi->sub_path);
 	kfree(fsi);
 }
 
@@ -1051,8 +1255,12 @@ static int hostfs_init_fs_context(struct fs_context *fc)
 	if (!fsi)
 		return -ENOMEM;
 
+	INIT_LIST_HEAD(&fsi->sb_list);
 	fsi->host_root_path = kasprintf(GFP_KERNEL, "%s/", root_ino);
-	if (!fsi->host_root_path) {
+	fsi->sub_path = kstrdup("", GFP_KERNEL);
+	if (!fsi->host_root_path || !fsi->sub_path) {
+		kfree(fsi->host_root_path);
+		kfree(fsi->sub_path);
 		kfree(fsi);
 		return -ENOMEM;
 	}
@@ -1063,8 +1271,19 @@ static int hostfs_init_fs_context(struct fs_context *fc)
 
 static void hostfs_kill_sb(struct super_block *s)
 {
+	struct hostfs_fs_info *fsi = s->s_fs_info;
+
+	if (fsi) {
+		mutex_lock(&hostfs_sb_lock);
+		list_del_init(&fsi->sb_list);
+		mutex_unlock(&hostfs_sb_lock);
+	}
 	kill_anon_super(s);
-	kfree(s->s_fs_info);
+	if (fsi) {
+		kfree(fsi->host_root_path);
+		kfree(fsi->sub_path);
+		kfree(fsi);
+	}
 }
 
 static struct file_system_type hostfs_type = {
@@ -1076,16 +1295,133 @@ static struct file_system_type hostfs_type = {
 };
 MODULE_ALIAS_FS("hostfs");
 
+#ifdef CONFIG_HIBERNATION
+static void hostfs_restore_sb(struct hostfs_fs_info *fsi)
+{
+	struct super_block *sb = fsi->sb;
+	struct inode *inode;
+	char *new_root;
+
+	if (!sb)
+		return;
+
+	if (resume_hostfs_root[0]) {
+		new_root = kasprintf(GFP_KERNEL, "%s/%s",
+				     resume_hostfs_root,
+				     fsi->sub_path ? fsi->sub_path : "");
+		if (new_root) {
+			kfree(fsi->host_root_path);
+			fsi->host_root_path = new_root;
+		}
+	}
+
+	/*
+	 * All userspace processes are still frozen here; iterate all inodes
+	 * on this hostfs superblock and reopen any host FDs in the new
+	 * vmlinuz.um host process (do NOT close the stale old fd numbers).
+	 */
+	spin_lock(&sb->s_inode_list_lock);
+	list_for_each_entry(inode, &sb->s_inodes, i_sb_list) {
+		struct hostfs_inode_info *hi = HOSTFS_I(inode);
+		char *name = NULL;
+		bool need_putname = false;
+		int r = 0, w = 0, new_fd;
+
+		if (hi->fd == -1)
+			continue;
+
+		if (hi->orphan_path) {
+			name = kasprintf(GFP_ATOMIC, "%s%s",
+					 fsi->host_root_path, hi->orphan_path);
+		} else {
+			name = inode_name(inode);
+			need_putname = true;
+		}
+		if (!name) {
+			pr_warn("hostfs-restore: failed to resolve path for ino %llu\n",
+				(unsigned long long)inode->i_ino);
+			hi->fd = -1;
+			continue;
+		}
+
+		if (S_ISDIR(inode->i_mode)) {
+			r = 1;
+			w = 0;
+		} else {
+			if (hi->mode & FMODE_READ)
+				r = 1;
+			if (hi->mode & FMODE_WRITE)
+				r = w = 1;
+			if (!r && !w)
+				r = 1;
+		}
+
+		new_fd = open_file(name, r, w, append);
+		if (new_fd < 0) {
+			pr_warn("hostfs-restore: failed to reopen '%s' (mode=%#x): %d\n",
+				name, hi->mode, new_fd);
+			hi->fd = -1;
+		} else {
+			hi->fd = new_fd;
+		}
+
+		if (need_putname)
+			__putname(name);
+		else
+			kfree(name);
+	}
+	spin_unlock(&sb->s_inode_list_lock);
+}
+
+static int hostfs_ckpt_notify(struct notifier_block *nb,
+			      unsigned long action, void *data)
+{
+	struct hostfs_fs_info *fsi;
+
+	if (action == PM_HIBERNATION_PREPARE) {
+		mutex_lock(&hostfs_sb_lock);
+		list_for_each_entry(fsi, &hostfs_sb_list, sb_list) {
+			if (fsi->sb)
+				sync_filesystem(fsi->sb);
+		}
+		mutex_unlock(&hostfs_sb_lock);
+	} else if (action == PM_POST_RESTORE) {
+		if (resume_hostfs_root[0])
+			strscpy(root_ino_buf, resume_hostfs_root,
+				sizeof(root_ino_buf));
+		mutex_lock(&hostfs_sb_lock);
+		list_for_each_entry(fsi, &hostfs_sb_list, sb_list)
+			hostfs_restore_sb(fsi);
+		mutex_unlock(&hostfs_sb_lock);
+	}
+	return NOTIFY_OK;
+}
+
+static struct notifier_block hostfs_ckpt_nb = {
+	.notifier_call = hostfs_ckpt_notify,
+};
+#endif
+
 static int __init init_hostfs(void)
 {
+	int err;
+
 	hostfs_inode_cache = KMEM_CACHE(hostfs_inode_info, 0);
 	if (!hostfs_inode_cache)
 		return -ENOMEM;
-	return register_filesystem(&hostfs_type);
+	err = register_filesystem(&hostfs_type);
+#ifdef CONFIG_HIBERNATION
+	if (!err)
+		uml_register_ckpt_notifier(&hostfs_ckpt_nb);
+#endif
+	return err;
 }
 
 static void __exit exit_hostfs(void)
 {
+#ifdef CONFIG_HIBERNATION
+	uml_unregister_ckpt_notifier(&hostfs_ckpt_nb);
+#endif
 	unregister_filesystem(&hostfs_type);
 	kmem_cache_destroy(hostfs_inode_cache);
 }
