@@ -16,6 +16,7 @@
 #include <linux/uaccess.h>
 #include <init.h>
 #include <irq_kern.h>
+#include <kern_util.h>
 #include <os.h>
 
 /*
@@ -27,7 +28,14 @@
  * time, in the module case.  Presumably, the module subsystem
  * protects against a module being loaded twice at the same time.
  */
-static int random_fd = -1;
+static int random_fd __nosavedata = -1;
+
+#ifdef CONFIG_HIBERNATION
+int uml_random_get_fd(void)
+{
+	return random_fd;
+}
+#endif
 static struct hwrng hwrng;
 static DECLARE_COMPLETION(have_data);
 

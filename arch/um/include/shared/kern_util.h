@@ -71,6 +71,7 @@ void kasan_map_memory(void *start, size_t len);
 #ifndef __UM_HOST__
 #ifdef CONFIG_HIBERNATION
 extern void physmem_restore_syscall_stub(void);
+extern int uml_random_get_fd(void);
 #endif
 #endif
 
