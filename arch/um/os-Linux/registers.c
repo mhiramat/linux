@@ -5,17 +5,18 @@
  */
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ptrace.h>
 #include <sysdep/ptrace.h>
 #include <sysdep/ptrace_user.h>
+#include <os.h>
 #include <registers.h>
-#include <stdlib.h>
 
 /* This is set once at boot time and not changed thereafter */
 
-unsigned long exec_regs[MAX_REG_NR];
-unsigned long *exec_fp_regs;
+unsigned long exec_regs[MAX_REG_NR] __nosavedata;
+unsigned long *exec_fp_regs __nosavedata;
 
 int init_pid_registers(int pid)
 {

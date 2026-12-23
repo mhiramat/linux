@@ -15,11 +15,12 @@
 #include <sys/uio.h>
 #include <asm/sigcontext.h>
 #include <linux/elf.h>
+#include <os.h>
 #include <registers.h>
 #include <sys/mman.h>
 
-static unsigned long ptrace_regset;
-unsigned long host_fp_size;
+static unsigned long ptrace_regset __nosavedata;
+unsigned long host_fp_size __nosavedata;
 
 int get_fp_registers(int pid, unsigned long *regs)
 {

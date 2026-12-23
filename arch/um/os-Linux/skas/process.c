@@ -426,7 +426,7 @@ static int __init init_stub_exe_fd(void)
 }
 __initcall(init_stub_exe_fd);
 
-int using_seccomp;
+int using_seccomp __nosavedata;
 
 /**
  * start_userspace() - prepare a new userspace process
