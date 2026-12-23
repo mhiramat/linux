@@ -155,11 +155,12 @@ Embedded inside the standard ``swsusp_info`` page via
         u64 physmem_size;   /* Configured mem= size in bytes */
         u32 text_crc32;     /* CRC32 of [_stext, _etext) verifying exact binary */
         u32 using_seccomp;  /* 0 = ptrace mode, 1 = seccomp mode */
+        u32 nr_cpus;        /* Configured ncpus= count (1 for UP) */
     };
 
 Because UML disables ASLR at startup and saves raw kernel virtual
 addresses, restoring requires the exact same UML binary (verified via
-``text_crc32``), the same ``mem=`` size, and matching execution mode.
+``text_crc32``), the same ``mem=`` size, matching ``ncpus=`` count, and matching execution mode.
 
 Save and Restore Lifecycle
 ==========================
@@ -211,3 +212,14 @@ Low-Level Resume Sequence (``swsusp_arch_resume()``)
    ``physmem_fd``, and marks user PTEs with ``_PAGE_NEEDSYNC``.
 9. ``thaw_processes()`` resumes all guest tasks and, if configured,
    ``uml_restore_ready`` is written.
+
+SMP Considerations
+------------------
+
+When built with ``CONFIG_SMP=y`` (which enables ``CONFIG_HOTPLUG_CPU``
+via ``CONFIG_PM_SLEEP_SMP``), both checkpoint and restore run on boot
+CPU 0 (pinned via ``work_on_cpu(0, ...)`` and ``set_cpus_allowed_ptr()``).
+Secondary virtual CPUs are taken offline before ``swsusp_arch_suspend()``
+and ``swsusp_arch_resume()`` by parking their host pthreads on a
+``__nosavedata`` futex with all signals blocked, and are brought back
+online via ``pm_sleep_enable_secondary_cpus()`` afterwards.

@@ -21,6 +21,7 @@
 #include <linux/suspend.h>
 #include <linux/syscore_ops.h>
 #include <linux/vmalloc.h>
+#include <linux/workqueue.h>
 
 #include <asm/page.h>
 #include <asm/sections.h>
@@ -31,6 +32,7 @@
 #include <longjmp.h>
 #include <os.h>
 #include <skas.h>
+#include <smp.h>
 
 #include "../../../kernel/power/power.h"
 
@@ -114,6 +116,7 @@ struct uml_hib_header {
 	u64 physmem_size;
 	u32 text_crc32;
 	u32 using_seccomp;
+	u32 nr_cpus;
 };
 
 static u32 compute_text_crc32(void)
@@ -136,6 +139,7 @@ int arch_hibernation_header_save(void *addr, unsigned int max_size)
 	hdr->physmem_size = physmem_size;
 	hdr->text_crc32 = compute_text_crc32();
 	hdr->using_seccomp = using_seccomp;
+	hdr->nr_cpus = uml_ncpus;
 	return 0;
 }
 
@@ -162,6 +166,11 @@ int arch_hibernation_header_restore(void *addr)
 	if (hdr->using_seccomp != (u32)using_seccomp) {
 		pr_err("uml-hibernation: seccomp mode mismatch (saved=%u current=%d)\n",
 		       hdr->using_seccomp, using_seccomp);
+		return -EINVAL;
+	}
+	if (hdr->nr_cpus != (u32)uml_ncpus) {
+		pr_err("uml-hibernation: ncpus mismatch (saved=%u current=%d)\n",
+		       hdr->nr_cpus, uml_ncpus);
 		return -EINVAL;
 	}
 	return 0;
@@ -554,8 +563,8 @@ static void write_restore_ready_marker(void)
 	}
 }
 
-int uml_checkpoint_to_file(const char *path, bool leave_running,
-			   void (*on_saved)(void *), void *arg)
+static int __uml_checkpoint_to_file(const char *path, bool leave_running,
+				    void (*on_saved)(void *), void *arg)
 {
 	int err;
 
@@ -645,6 +654,44 @@ out_unlock:
 	return err;
 }
 
+#ifdef CONFIG_SMP
+struct uml_ckpt_work_ctx {
+	const char *path;
+	bool leave_running;
+	void (*on_saved)(void *);
+	void *arg;
+};
+
+static long uml_checkpoint_on_cpu0(void *data)
+{
+	struct uml_ckpt_work_ctx *ctx = data;
+
+	return __uml_checkpoint_to_file(ctx->path, ctx->leave_running,
+					ctx->on_saved, ctx->arg);
+}
+#endif
+
+int uml_checkpoint_to_file(const char *path, bool leave_running,
+			   void (*on_saved)(void *), void *arg)
+{
+#ifdef CONFIG_SMP
+	struct uml_ckpt_work_ctx ctx = {
+		.path = path,
+		.leave_running = leave_running,
+		.on_saved = on_saved,
+		.arg = arg,
+	};
+
+	/*
+	 * Ensure hibernation snapshot runs on boot CPU 0 because
+	 * freeze_secondary_cpus(0) takes all non-boot CPUs offline.
+	 */
+	return work_on_cpu(0, uml_checkpoint_on_cpu0, &ctx);
+#else
+	return __uml_checkpoint_to_file(path, leave_running, on_saved, arg);
+#endif
+}
+
 static int __init uml_restore_setup(char *line, int *add)
 {
 	*add = 0;
@@ -672,6 +719,10 @@ static int __init uml_try_restore(void)
 
 	if (!uml_restore_path[0])
 		return 0;
+
+#ifdef CONFIG_SMP
+	set_cpus_allowed_ptr(current, cpumask_of(0));
+#endif
 
 	if (!hibernate_acquire())
 		panic("uml-restore: failed to acquire hibernation lock");
