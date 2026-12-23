@@ -61,6 +61,19 @@ int os_timer_create(void)
 	return 0;
 }
 
+void os_timer_delete(int cpu)
+{
+	/*
+	 * Use the raw timer_delete syscall because the kernel's own
+	 * timer_delete(struct timer_list *) symbol shadows glibc's
+	 * timer_delete(timer_t) in the linked UML binary.
+	 */
+	if (event_high_res_timer[cpu] >= 0) {
+		syscall(__NR_timer_delete, event_high_res_timer[cpu]);
+		event_high_res_timer[cpu] = -1;
+	}
+}
+
 int os_timer_set_interval(int cpu, unsigned long long nsecs)
 {
 	struct itimerspec its;
@@ -134,6 +147,14 @@ void os_idle_prepare(void)
 	wake_signals = signalfd(-1, &set, SFD_CLOEXEC);
 	if (wake_signals < 0)
 		panic("Failed to create signal FD, errno = %d", errno);
+}
+
+void os_idle_cleanup(void)
+{
+	if (wake_signals >= 0) {
+		close(wake_signals);
+		wake_signals = -1;
+	}
 }
 
 /**
