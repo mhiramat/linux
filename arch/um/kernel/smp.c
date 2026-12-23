@@ -8,6 +8,7 @@
  */
 
 #include <linux/sched.h>
+#include <linux/sched/hotplug.h>
 #include <linux/sched/task.h>
 #include <linux/sched/task_stack.h>
 #include <linux/module.h>
@@ -109,14 +110,6 @@ void uml_ipi_handler(int vector)
 	preempt_enable();
 }
 
-/* AP states used only during CPU startup */
-enum {
-	UML_CPU_PAUSED = 0,
-	UML_CPU_RUNNING,
-};
-
-static int cpu_states[NR_CPUS];
-
 static int start_secondary(void *unused)
 {
 	int err, cpu = raw_smp_processor_id();
@@ -138,35 +131,18 @@ static int start_secondary(void *unused)
 void uml_start_secondary(void *opaque)
 {
 	int cpu = raw_smp_processor_id();
-	struct mm_struct *mm = &init_mm;
-	struct task_struct *idle;
 
 	stack_protections((unsigned long) &cpu_irqstacks[cpu]);
 	set_sigstack(&cpu_irqstacks[cpu], THREAD_SIZE);
 
-	set_cpu_present(cpu, true);
-	os_futex_wait(&cpu_states[cpu], UML_CPU_PAUSED);
-
 	smp_rmb(); /* paired with smp_wmb() in __cpu_up() */
 
-	idle = cpu_tasks[cpu];
-	idle->thread_info.cpu = cpu;
-
-	mmgrab(mm);
-	idle->active_mm = mm;
-
-	idle->thread.request.thread.proc = start_secondary;
-	idle->thread.request.thread.arg = NULL;
-
-	new_thread(task_stack_page(idle), &idle->thread.switch_buf,
-		   new_thread_handler);
-	os_start_secondary(opaque, &idle->thread.switch_buf);
+	os_start_secondary(opaque, &cpu_tasks[cpu]->thread.switch_buf);
 }
 
 void __init smp_prepare_cpus(unsigned int max_cpus)
 {
-	int err, cpu, me = smp_processor_id();
-	unsigned long deadline;
+	int cpu, me = smp_processor_id();
 
 	os_init_smp();
 
@@ -174,33 +150,79 @@ void __init smp_prepare_cpus(unsigned int max_cpus)
 		if (cpu == me)
 			continue;
 
-		pr_debug("Booting processor %d...\n", cpu);
-		err = os_start_cpu_thread(cpu);
-		if (err) {
-			pr_crit("CPU#%d failed to start cpu thread, err = %d",
-				cpu, err);
-			continue;
-		}
-
-		deadline = jiffies + msecs_to_jiffies(1000);
-		spin_until_cond(cpu_present(cpu) ||
-				time_is_before_jiffies(deadline));
-
-		if (!cpu_present(cpu))
-			pr_crit("CPU#%d failed to boot\n", cpu);
+		set_cpu_present(cpu, true);
 	}
 }
 
 int __cpu_up(unsigned int cpu, struct task_struct *tidle)
 {
+	struct mm_struct *mm = &init_mm;
+	int err;
+
 	cpu_tasks[cpu] = tidle;
+	tidle->thread_info.cpu = cpu;
+
+	if (!tidle->active_mm) {
+		mmgrab(mm);
+		tidle->active_mm = mm;
+	}
+
+	tidle->thread.request.thread.proc = start_secondary;
+	tidle->thread.request.thread.arg = NULL;
+
+	new_thread(task_stack_page(tidle), &tidle->thread.switch_buf,
+		   new_thread_handler);
+
 	smp_wmb(); /* paired with smp_rmb() in uml_start_secondary() */
-	cpu_states[cpu] = UML_CPU_RUNNING;
-	os_futex_wake(&cpu_states[cpu]);
+
+	err = os_start_cpu_thread(cpu);
+	if (err) {
+		pr_crit("CPU#%d failed to start cpu thread, err = %d\n",
+			cpu, err);
+		return err;
+	}
+
 	spin_until_cond(cpu_online(cpu));
 
 	return 0;
 }
+
+#ifdef CONFIG_HOTPLUG_CPU
+bool arch_cpu_is_hotpluggable(int cpu)
+{
+	return cpu != 0;
+}
+
+int __cpu_disable(void)
+{
+	int cpu = smp_processor_id();
+
+	/* CPU 0 owns host SIGIO/epoll delivery and cannot be offlined. */
+	if (cpu == 0)
+		return -EBUSY;
+
+	set_cpu_online(cpu, false);
+	return 0;
+}
+
+void __cpu_die(unsigned int cpu)
+{
+	os_wait_cpu_parked(cpu);
+}
+
+void __noreturn arch_cpu_idle_dead(void)
+{
+	int cpu = raw_smp_processor_id();
+
+	idle_task_exit();
+	os_timer_delete(cpu);
+	os_idle_cleanup();
+	cpuhp_ap_report_dead();
+	os_park_cpu_thread();
+	for (;;)
+		;
+}
+#endif
 
 void __init smp_cpus_done(unsigned int max_cpus)
 {

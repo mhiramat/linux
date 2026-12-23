@@ -134,6 +134,15 @@ config NR_CPUS
 	range NR_CPUS_RANGE_BEGIN NR_CPUS_RANGE_END
 	default NR_CPUS_DEFAULT
 
+config HOTPLUG_CPU
+	bool "Support for hot-pluggable CPUs"
+	depends on SMP
+	default y
+	help
+	  Say Y here to allow turning secondary virtual CPUs off and on at
+	  runtime via /sys/devices/system/cpu/cpuN/online (also required
+	  for SMP hibernation).
+
 source "arch/$(HEADER_ARCH)/um/Kconfig"
 
 config MAY_HAVE_RUNTIME_DEPS

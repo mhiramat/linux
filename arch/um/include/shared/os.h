@@ -361,6 +361,8 @@ extern void deliver_time_travel_irqs(void);
 void os_init_smp(void);
 int os_start_cpu_thread(int cpu);
 void os_start_secondary(void *arg, jmp_buf *switch_buf);
+void os_park_cpu_thread(void);
+void os_wait_cpu_parked(int cpu);
 int os_send_ipi(int cpu, int vector);
 void os_local_ipi_enable(void);
 void os_local_ipi_disable(void);

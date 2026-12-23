@@ -26,62 +26,105 @@ int uml_curr_cpu(void)
 	return __curr_cpu;
 }
 
-static pthread_t cpu_threads[CONFIG_NR_CPUS];
+enum {
+	UML_THR_NONE = 0,
+	UML_THR_RUNNING,
+	UML_THR_PARKED,
+};
+
+static pthread_t cpu_threads[CONFIG_NR_CPUS] __nosavedata;
+static jmp_buf cpu_exit_jmpbuf[CONFIG_NR_CPUS] __nosavedata;
+static int cpu_thread_state[CONFIG_NR_CPUS] __nosavedata;
+static struct cpu_thread_data cpu_thread_args[CONFIG_NR_CPUS] __nosavedata;
 
 static void *cpu_thread(void *arg)
 {
 	struct cpu_thread_data *data = arg;
+	int cpu = data->cpu;
+	sigset_t all_sigs;
 
-	__curr_cpu = data->cpu;
+	__curr_cpu = cpu;
+	sigfillset(&all_sigs);
 
-	uml_start_secondary(data);
+	for (;;) {
+		if (setjmp(cpu_exit_jmpbuf[cpu]) == 0)
+			uml_start_secondary(&cpu_thread_args[cpu]);
+
+		/*
+		 * Returned here from os_park_cpu_thread() on glibc's own
+		 * pthread stack. Block all signals so no kernel signal
+		 * handler can run while offline or during hibernation restore.
+		 * Keeping the thread parked (instead of exiting) also avoids
+		 * triggering PR_SET_PDEATHSIG on [uml-userspace] stubs
+		 * previously cloned by this CPU thread.
+		 */
+		sigprocmask(SIG_SETMASK, &all_sigs, NULL);
+		__atomic_store_n(&cpu_thread_state[cpu], UML_THR_PARKED,
+				 __ATOMIC_RELEASE);
+		os_futex_wake(&cpu_thread_state[cpu]);
+
+		while (__atomic_load_n(&cpu_thread_state[cpu],
+				       __ATOMIC_ACQUIRE) == UML_THR_PARKED)
+			os_futex_wait(&cpu_thread_state[cpu], UML_THR_PARKED);
+	}
 
 	return NULL;
 }
 
+void os_park_cpu_thread(void)
+{
+	longjmp(cpu_exit_jmpbuf[__curr_cpu], 1);
+}
+
+void os_wait_cpu_parked(int cpu)
+{
+	while (__atomic_load_n(&cpu_thread_state[cpu],
+			       __ATOMIC_ACQUIRE) != UML_THR_PARKED)
+		os_futex_wait(&cpu_thread_state[cpu], UML_THR_RUNNING);
+}
+
 int os_start_cpu_thread(int cpu)
 {
-	struct cpu_thread_data *data;
+	struct cpu_thread_data *data = &cpu_thread_args[cpu];
 	sigset_t sigset, oset;
-	int err;
-
-	data = uml_kmalloc(sizeof(*data), UM_GFP_ATOMIC);
-	if (!data)
-		return -ENOMEM;
+	int err = 0;
 
 	sigfillset(&sigset);
-	if (sigprocmask(SIG_SETMASK, &sigset, &oset) < 0) {
-		err = errno;
-		goto err;
-	}
+	if (sigprocmask(SIG_SETMASK, &sigset, &oset) < 0)
+		return -errno;
 
 	data->cpu = cpu;
 	data->sigset = oset;
 
-	err = pthread_create(&cpu_threads[cpu], NULL, cpu_thread, data);
+	if (cpu_threads[cpu]) {
+		__atomic_store_n(&cpu_thread_state[cpu], UML_THR_RUNNING,
+				 __ATOMIC_RELEASE);
+		os_futex_wake(&cpu_thread_state[cpu]);
+	} else {
+		__atomic_store_n(&cpu_thread_state[cpu], UML_THR_RUNNING,
+				 __ATOMIC_RELEASE);
+		err = pthread_create(&cpu_threads[cpu], NULL, cpu_thread, data);
+	}
+
 	if (sigprocmask(SIG_SETMASK, &oset, NULL) < 0)
 		panic("Failed to restore the signal mask, errno = %d", errno);
-	if (err != 0)
-		goto err;
 
-	return 0;
-
-err:
-	kfree(data);
 	return -err;
 }
 
 void os_start_secondary(void *arg, jmp_buf *switch_buf)
 {
 	struct cpu_thread_data *data = arg;
+	sigset_t mask = data->sigset;
 
-	sigaddset(&data->sigset, IPI_SIGNAL);
-	sigaddset(&data->sigset, SIGIO);
+	signals_enabled = 0;
 
-	if (sigprocmask(SIG_SETMASK, &data->sigset, NULL) < 0)
+	sigaddset(&mask, IPI_SIGNAL);
+	sigaddset(&mask, SIGIO);
+
+	if (sigprocmask(SIG_SETMASK, &mask, NULL) < 0)
 		panic("Failed to restore the signal mask, errno = %d", errno);
 
-	kfree(data);
 	longjmp(*switch_buf, 1);
 
 	/* unreachable */

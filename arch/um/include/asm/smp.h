@@ -15,6 +15,11 @@ void arch_send_call_function_single_ipi(int cpu);
 
 void arch_send_call_function_ipi_mask(const struct cpumask *mask);
 
+#ifdef CONFIG_HOTPLUG_CPU
+int __cpu_disable(void);
+void __cpu_die(unsigned int cpu);
+#endif
+
 #endif /* CONFIG_SMP */
 
 #endif
