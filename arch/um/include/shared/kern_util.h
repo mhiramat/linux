@@ -70,11 +70,19 @@ void kasan_map_memory(void *start, size_t len);
 
 #ifndef __UM_HOST__
 #ifdef CONFIG_HIBERNATION
+struct notifier_block;
+extern int uml_register_ckpt_notifier(struct notifier_block *nb);
+extern int uml_unregister_ckpt_notifier(struct notifier_block *nb);
 extern void physmem_restore_syscall_stub(void);
 extern int uml_random_get_fd(void);
 extern void uml_chan_flush_free_irqs(void);
 extern void uml_restore_vmalloc(void);
 extern int uml_mm_restore_userspace(void);
+extern long mconsole_get_sock(void);
+#endif
+#ifdef CONFIG_UML_CHECKPOINT
+extern int uml_checkpoint_to_file(const char *path, bool leave_running,
+				  void (*on_saved)(void *), void *arg);
 #endif
 #endif
 

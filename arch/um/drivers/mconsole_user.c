@@ -10,6 +10,7 @@
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <sys/un.h>
+#include <os.h>
 #include "mconsole.h"
 
 static struct mconsole_command commands[] = {
@@ -32,10 +33,13 @@ static struct mconsole_command commands[] = {
 	{ "log", mconsole_log, MCONSOLE_INTR },
 	{ "proc", mconsole_proc, MCONSOLE_PROC },
 	{ "stack", mconsole_stack, MCONSOLE_INTR },
+#ifdef CONFIG_UML_CHECKPOINT
+	{ "checkpoint", mconsole_checkpoint, MCONSOLE_PROC },
+#endif
 };
 
 /* Initialized in mconsole_init, which is an initcall */
-char mconsole_socket_name[256];
+char mconsole_socket_name[256] __nosavedata;
 
 static int mconsole_reply_v0(struct mc_request *req, char *reply)
 {
@@ -176,7 +180,7 @@ int mconsole_unlink_socket(void)
 	return 0;
 }
 
-static int notify_sock = -1;
+static int notify_sock __nosavedata = -1;
 
 int mconsole_notify(char *sock_name, int type, const void *data, int len)
 {

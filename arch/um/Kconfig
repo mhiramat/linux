@@ -292,6 +292,25 @@ config ARCH_SUSPEND_POSSIBLE
 	def_bool y
 	depends on !SMP
 
+config ARCH_HIBERNATION_POSSIBLE
+	def_bool y
+	depends on !SMP && MMU
+
+config ARCH_HIBERNATION_HEADER
+	def_bool y
+	depends on HIBERNATION
+
+config UML_CHECKPOINT
+	bool "UML host-file checkpoint and restore via mconsole"
+	depends on HIBERNATION && MCONSOLE
+	select LZ4_COMPRESS
+	select LZ4_DECOMPRESS
+	default y
+	help
+	  Allows checkpointing a running UML instance directly to a host file
+	  via the mconsole 'checkpoint' command (without requiring a guest
+	  swap device) and restoring it on boot with 'uml_restore=<path>'.
+
 menu "Power management options"
 
 source "kernel/power/Kconfig"

@@ -38,6 +38,14 @@
 #include <os.h>
 
 static struct vfsmount *proc_mnt = NULL;
+static long mconsole_sock __nosavedata = -1;
+
+#ifdef CONFIG_HIBERNATION
+long mconsole_get_sock(void)
+{
+	return mconsole_sock;
+}
+#endif
 
 static int do_unlink_socket(struct notifier_block *notifier,
 			    unsigned long what, void *data)
@@ -82,7 +90,7 @@ static irqreturn_t mconsole_interrupt(int irq, void *dev_id)
 	struct mconsole_entry *new;
 	static struct mc_request req;	/* that's OK */
 
-	fd = (long) dev_id;
+	fd = mconsole_sock >= 0 ? mconsole_sock : (long) dev_id;
 	while (mconsole_get_request(fd, &req)) {
 		if (req.cmd->context == MCONSOLE_INTR)
 			(*req.cmd->handler)(&req);
@@ -223,6 +231,61 @@ void mconsole_go(struct mc_request *req)
 {
 	mconsole_reply(req, "Not stopped", 1, 0);
 }
+
+#ifdef CONFIG_UML_CHECKPOINT
+extern int uml_checkpoint_to_file(const char *path, bool leave_running,
+				  void (*on_saved)(void *), void *arg);
+
+static void mconsole_ckpt_reply_cb(void *arg)
+{
+	struct mc_request *req = arg;
+
+	mconsole_reply(req, "OK", 0, 0);
+}
+
+void mconsole_checkpoint(struct mc_request *req)
+{
+	char *ptr = req->request.data;
+	bool leave_running = false;
+	char *end;
+	int err;
+
+	ptr += strlen("checkpoint");
+	ptr = skip_spaces(ptr);
+
+	if (!strncmp(ptr, "--leave-running", 15) &&
+	    (ptr[15] == ' ' || ptr[15] == '\t')) {
+		leave_running = true;
+		ptr = skip_spaces(ptr + 15);
+	}
+
+	if (*ptr == '\0') {
+		mconsole_reply(req, "Usage: checkpoint [--leave-running] <host_path>", 1, 0);
+		return;
+	}
+
+	/* Trim trailing whitespace or optional trailing "leave-running" token */
+	end = ptr;
+	while (*end && !isspace(*end))
+		end++;
+	if (*end) {
+		char *opt = skip_spaces(end);
+		*end = '\0';
+		if (!strncmp(opt, "leave-running", 13) ||
+		    !strncmp(opt, "--leave-running", 15))
+			leave_running = true;
+	}
+
+	err = uml_checkpoint_to_file(ptr, leave_running,
+				     mconsole_ckpt_reply_cb, req);
+	if (err) {
+		char msg[128];
+
+		snprintf(msg, sizeof(msg), "Checkpoint failed: %d", err);
+		mconsole_reply(req, msg, 1, 0);
+	}
+}
+#endif
 
 void mconsole_stop(struct mc_request *req)
 {
@@ -735,6 +798,7 @@ static int __init mconsole_init(void)
 		printk(KERN_ERR "Failed to initialize management console\n");
 		return 1;
 	}
+	mconsole_sock = sock;
 	if (os_set_fd_block(sock, 0))
 		goto out;
 
