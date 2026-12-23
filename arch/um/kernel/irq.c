@@ -237,9 +237,6 @@ static void _sigio_handler(struct uml_pt_regs *regs,
 						  timetravel_handlers_only);
 		}
 	}
-
-	if (!timetravel_handlers_only)
-		free_irqs();
 }
 
 void sigio_handler(int sig, struct siginfo *unused_si, struct uml_pt_regs *regs,
