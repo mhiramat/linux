@@ -113,6 +113,14 @@ SECTIONS
     *(.init_array)
   }
   .fini_array     : { *(.fini_array) }
+  . = ALIGN(PAGE_SIZE);
+  .data..nosave   : {
+    __nosave_begin = .;
+    *(.data..nosave)
+    . = ALIGN(PAGE_SIZE);
+    __nosave_end = .;
+  }
+  __uml_data_start = .;
   .data           : {
     INIT_TASK_DATA(KERNEL_STACK_SIZE)
     DATA_DATA
@@ -121,6 +129,8 @@ SECTIONS
     SORT(CONSTRUCTORS)
   }
   .data1          : { *(.data1) }
+  . = ALIGN(PAGE_SIZE);
+  __uml_data_end = .;
   .tdata	  : { *(.tdata .tdata.* .gnu.linkonce.td.*) }
   .tbss		  : { *(.tbss .tbss.* .gnu.linkonce.tb.*) *(.tcommon) }
   .eh_frame       : { KEEP (*(.eh_frame)) }

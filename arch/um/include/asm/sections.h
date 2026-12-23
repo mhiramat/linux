@@ -6,5 +6,6 @@
 
 extern char __binary_start[];
 extern char __syscall_stub_start[], __syscall_stub_end[];
+extern char __uml_data_start[], __uml_data_end[];
 
 #endif

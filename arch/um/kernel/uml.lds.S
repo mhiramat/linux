@@ -75,6 +75,14 @@ SECTIONS
 
   #include <asm/common.lds.S>
 
+  . = ALIGN(PAGE_SIZE);
+  .data..nosave : {
+    __nosave_begin = .;
+    *(.data..nosave)
+    . = ALIGN(PAGE_SIZE);
+    __nosave_end = .;
+  }
+  __uml_data_start = .;
   .data    :
   {
     INIT_TASK_DATA(KERNEL_STACK_SIZE)
@@ -84,6 +92,8 @@ SECTIONS
     CONSTRUCTORS
   }
   .data1   : { *(.data1) }
+  . = ALIGN(PAGE_SIZE);
+  __uml_data_end = .;
   .ctors         :
   {
     *(.ctors)

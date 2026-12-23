@@ -146,6 +146,10 @@ extern int os_ioctl_generic(int fd, unsigned int cmd, unsigned long arg);
 extern int os_get_ifname(int fd, char *namebuf);
 extern int os_mode_fd(int fd, int mode);
 
+#ifndef __nosavedata
+#define __nosavedata __attribute__((__section__(".data..nosave")))
+#endif
+
 extern int os_seek_file(int fd, unsigned long long offset);
 extern int os_open_file(const char *file, struct openflags flags, int mode);
 extern int os_read_file(int fd, void *buf, int len);
