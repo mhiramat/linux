@@ -16,7 +16,7 @@
 #include <mem_user.h>
 #include <os.h>
 
-static int physmem_fd = -1;
+static int physmem_fd __nosavedata = -1;
 
 /* Changed during early boot */
 unsigned long high_physmem;
@@ -96,6 +96,14 @@ void __init setup_physmem(unsigned long start, unsigned long reserve_end,
 	min_low_pfn = PFN_UP(__pa(reserve_end));
 	max_low_pfn = min_low_pfn + (map_size >> PAGE_SHIFT);
 }
+
+#ifdef CONFIG_HIBERNATION
+void physmem_restore_syscall_stub(void)
+{
+	os_seek_file(physmem_fd, __pa(__syscall_stub_start));
+	os_write_file(physmem_fd, __syscall_stub_start, PAGE_SIZE);
+}
+#endif
 
 int phys_mapping(unsigned long phys, unsigned long long *offset_out)
 {

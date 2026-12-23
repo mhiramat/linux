@@ -68,4 +68,10 @@ void um_idle_sleep(void);
 
 void kasan_map_memory(void *start, size_t len);
 
+#ifndef __UM_HOST__
+#ifdef CONFIG_HIBERNATION
+extern void physmem_restore_syscall_stub(void);
+#endif
+#endif
+
 #endif

@@ -64,6 +64,16 @@ void __init arch_mm_preinit(void)
 	 * to be turned on.
 	 */
 	brk_end = PAGE_ALIGN((unsigned long) sbrk(0));
+#ifdef CONFIG_HIBERNATION
+	/*
+	 * Keep uml_reserved fixed at a deterministic 4M boundary across boots
+	 * so argv/envp length differences cannot shift min_low_pfn between
+	 * checkpoint and restore.
+	 */
+	if (ROUND_4M((unsigned long)&_end) > brk_end &&
+	    ROUND_4M((unsigned long)&_end) <= uml_reserved)
+		brk_end = ROUND_4M((unsigned long)&_end);
+#endif
 	map_memory(brk_end, __pa(brk_end), uml_reserved - brk_end, 1, 1,
 		   !IS_ENABLED(CONFIG_MMU));
 	memblock_free((void *)brk_end, uml_reserved - brk_end);
