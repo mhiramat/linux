@@ -1121,7 +1121,7 @@ static int vector_net_close(struct net_device *dev)
 
 	netif_stop_queue(dev);
 	if (vp->options & VECTOR_TX)
-		timer_shutdown_sync(&vp->tl);
+		timer_delete_sync(&vp->tl);
 
 	vp->opened = false;
 
