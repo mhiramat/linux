@@ -73,6 +73,8 @@ void kasan_map_memory(void *start, size_t len);
 extern void physmem_restore_syscall_stub(void);
 extern int uml_random_get_fd(void);
 extern void uml_chan_flush_free_irqs(void);
+extern void uml_restore_vmalloc(void);
+extern int uml_mm_restore_userspace(void);
 #endif
 #endif
 

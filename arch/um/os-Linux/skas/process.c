@@ -277,7 +277,7 @@ static void handle_trap(struct uml_pt_regs *regs)
 
 extern char __syscall_stub_start[];
 
-static int stub_exe_fd;
+static int stub_exe_fd __nosavedata;
 
 struct tramp_data {
 	struct stub_data *stub_data;
@@ -810,7 +810,7 @@ void switch_threads(jmp_buf *me, jmp_buf *you)
 		UML_LONGJMP(you, 1);
 }
 
-static jmp_buf initial_jmpbuf;
+static jmp_buf initial_jmpbuf __nosavedata;
 
 static __thread void (*cb_proc)(void *arg);
 static __thread void *cb_arg;
@@ -880,7 +880,7 @@ void halt_skas(void)
 	/* unreachable */
 }
 
-static bool noreboot;
+static bool noreboot __nosavedata;
 
 static int __init noreboot_cmd_param(char *str, int *add)
 {

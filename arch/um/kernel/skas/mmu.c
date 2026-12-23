@@ -14,6 +14,7 @@
 #include <asm/mmu_context.h>
 #include <asm/tlbflush.h>
 #include <as-layout.h>
+#include <kern_util.h>
 #include <os.h>
 #include <skas.h>
 #include <stub-data.h>
@@ -190,3 +191,116 @@ static int __init init_child_tracking(void)
 	return 0;
 }
 early_initcall(init_child_tracking)
+
+#ifdef CONFIG_HIBERNATION
+#include <asm/tlbflush.h>
+
+static void mark_pte_range_needsync(pmd_t *pmd, unsigned long addr,
+				    unsigned long end)
+{
+	pte_t *pte = pte_offset_kernel(pmd, addr);
+
+	do {
+		if (pte_present(*pte))
+			pte_set_bits(*pte, _PAGE_NEEDSYNC);
+	} while (pte++, addr += PAGE_SIZE, addr < end);
+}
+
+static void mark_pmd_range_needsync(pud_t *pud, unsigned long addr,
+				    unsigned long end)
+{
+	pmd_t *pmd = pmd_offset(pud, addr);
+	unsigned long next;
+
+	do {
+		next = pmd_addr_end(addr, end);
+		if (pmd_present(*pmd))
+			mark_pte_range_needsync(pmd, addr, next);
+	} while (pmd++, addr = next, addr < end);
+}
+
+static void mark_pud_range_needsync(p4d_t *p4d, unsigned long addr,
+				    unsigned long end)
+{
+	pud_t *pud = pud_offset(p4d, addr);
+	unsigned long next;
+
+	do {
+		next = pud_addr_end(addr, end);
+		if (pud_present(*pud))
+			mark_pmd_range_needsync(pud, addr, next);
+	} while (pud++, addr = next, addr < end);
+}
+
+static void mark_p4d_range_needsync(pgd_t *pgd, unsigned long addr,
+				    unsigned long end)
+{
+	p4d_t *p4d = p4d_offset(pgd, addr);
+	unsigned long next;
+
+	do {
+		next = p4d_addr_end(addr, end);
+		if (p4d_present(*p4d))
+			mark_pud_range_needsync(p4d, addr, next);
+	} while (p4d++, addr = next, addr < end);
+}
+
+static void mark_mm_ptes_needsync(struct mm_struct *mm,
+				  unsigned long start, unsigned long end)
+{
+	pgd_t *pgd = pgd_offset(mm, start);
+	unsigned long addr = start, next;
+
+	do {
+		next = pgd_addr_end(addr, end);
+		if (pgd_present(*pgd))
+			mark_p4d_range_needsync(pgd, addr, next);
+	} while (pgd++, addr = next, addr < end);
+}
+
+/*
+ * Reconstruct all kernel vmalloc host mappings from init_mm (swapper_pg_dir)
+ * onto the fresh physmem_fd. Called on the safe stack inside
+ * swsusp_arch_resume() right before longjmp onto the restored vmap stack.
+ */
+void uml_restore_vmalloc(void)
+{
+	if (end_vm > start_vm) {
+		os_unmap_memory((void *)start_vm, end_vm - start_vm);
+		mark_mm_ptes_needsync(&init_mm, start_vm, end_vm);
+		init_mm.context.sync_tlb_range_from = start_vm;
+		init_mm.context.sync_tlb_range_to = end_vm;
+		um_tlb_sync(&init_mm);
+	}
+}
+
+/*
+ * Respawn fresh [uml-userspace] stub processes for every active user mm_struct
+ * after hibernation restore and mark all present PTEs for lazy TLB sync.
+ */
+int uml_mm_restore_userspace(void)
+{
+	struct mm_context *ctx;
+	int err;
+
+	list_for_each_entry(ctx, &mm_list, list) {
+		struct mm_struct *mm = container_of(ctx, struct mm_struct, context);
+
+		ctx->id.pid = -1;
+		ctx->id.sock = -1;
+		ctx->id.syscall_data_len = 0;
+		ctx->id.syscall_fd_num = 0;
+
+		err = start_userspace(&ctx->id);
+		if (err < 0) {
+			pr_err("uml-restore: start_userspace failed: %d\n", err);
+			return err;
+		}
+		unmap(&ctx->id, 0, STUB_START);
+		mark_mm_ptes_needsync(mm, 0, STUB_START);
+		ctx->sync_tlb_range_from = 0;
+		ctx->sync_tlb_range_to = STUB_START;
+	}
+	return 0;
+}
+#endif
