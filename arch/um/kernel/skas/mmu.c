@@ -358,11 +358,15 @@ int uml_mm_restore_userspace(void)
 
 	list_for_each_entry(ctx, &mm_list, list) {
 		struct mm_struct *mm = container_of(ctx, struct mm_struct, context);
+		struct stub_data *proc_data = (void *)ctx->id.stack;
 
 		ctx->id.pid = -1;
 		ctx->id.sock = -1;
 		ctx->id.syscall_data_len = 0;
 		ctx->id.syscall_fd_num = 0;
+
+		if (proc_data)
+			memset(proc_data, 0, sizeof(*proc_data));
 
 		err = start_userspace(&ctx->id);
 		if (err < 0) {
