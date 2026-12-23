@@ -258,19 +258,92 @@ static void mark_mm_ptes_needsync(struct mm_struct *mm,
 	} while (pgd++, addr = next, addr < end);
 }
 
+static void restore_vmalloc_pte_range(pmd_t *pmd, unsigned long addr,
+				      unsigned long end)
+{
+	pte_t *pte = pte_offset_kernel(pmd, addr);
+
+	do {
+		if (pte_present(*pte)) {
+			__u64 offset;
+			unsigned long phys = pte_val(*pte) & PAGE_MASK;
+			int fd = phys_mapping(phys, &offset);
+			int r = pte_read(*pte);
+			int w = pte_write(*pte);
+			int x = pte_exec(*pte);
+
+			if (!pte_young(*pte)) {
+				r = 0;
+				w = 0;
+			} else if (!pte_dirty(*pte)) {
+				w = 0;
+			}
+			os_map_memory((void *)addr, fd, offset, PAGE_SIZE,
+				      r, w, x);
+			*pte = pte_mkuptodate(*pte);
+		}
+	} while (pte++, addr += PAGE_SIZE, addr < end);
+}
+
+static void restore_vmalloc_pmd_range(pud_t *pud, unsigned long addr,
+				      unsigned long end)
+{
+	pmd_t *pmd = pmd_offset(pud, addr);
+	unsigned long next;
+
+	do {
+		next = pmd_addr_end(addr, end);
+		if (pmd_present(*pmd))
+			restore_vmalloc_pte_range(pmd, addr, next);
+	} while (pmd++, addr = next, addr < end);
+}
+
+static void restore_vmalloc_pud_range(p4d_t *p4d, unsigned long addr,
+				      unsigned long end)
+{
+	pud_t *pud = pud_offset(p4d, addr);
+	unsigned long next;
+
+	do {
+		next = pud_addr_end(addr, end);
+		if (pud_present(*pud))
+			restore_vmalloc_pmd_range(pud, addr, next);
+	} while (pud++, addr = next, addr < end);
+}
+
+static void restore_vmalloc_p4d_range(pgd_t *pgd, unsigned long addr,
+				      unsigned long end)
+{
+	p4d_t *p4d = p4d_offset(pgd, addr);
+	unsigned long next;
+
+	do {
+		next = p4d_addr_end(addr, end);
+		if (p4d_present(*p4d))
+			restore_vmalloc_pud_range(p4d, addr, next);
+	} while (p4d++, addr = next, addr < end);
+}
+
 /*
  * Reconstruct all kernel vmalloc host mappings from init_mm (swapper_pg_dir)
- * onto the fresh physmem_fd. Called on the safe stack inside
- * swsusp_arch_resume() right before longjmp onto the restored vmap stack.
+ * onto the fresh physmem_fd. Called locklessly on the safe physmem stack
+ * inside swsusp_arch_resume() right before longjmp onto the restored vmap
+ * stack (no spinlocks, preemption helpers, or per-CPU state may be touched).
  */
 void uml_restore_vmalloc(void)
 {
 	if (end_vm > start_vm) {
+		pgd_t *pgd = pgd_offset(&init_mm, start_vm);
+		unsigned long addr = start_vm, next;
+
 		os_unmap_memory((void *)start_vm, end_vm - start_vm);
-		mark_mm_ptes_needsync(&init_mm, start_vm, end_vm);
-		init_mm.context.sync_tlb_range_from = start_vm;
-		init_mm.context.sync_tlb_range_to = end_vm;
-		um_tlb_sync(&init_mm);
+		do {
+			next = pgd_addr_end(addr, end_vm);
+			if (pgd_present(*pgd))
+				restore_vmalloc_p4d_range(pgd, addr, next);
+		} while (pgd++, addr = next, addr < end_vm);
+		init_mm.context.sync_tlb_range_from = 0;
+		init_mm.context.sync_tlb_range_to = 0;
 	}
 }
 
