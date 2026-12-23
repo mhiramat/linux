@@ -10,6 +10,7 @@
 #include "chan.h"
 #include <os.h>
 #include <irq_kern.h>
+#include <kern_util.h>
 
 #ifdef CONFIG_NOCONFIG_CHAN
 static void *not_configged_init(char *str, int device,
@@ -211,6 +212,13 @@ static void free_irqs_work_fn(struct work_struct *work)
 }
 
 static DECLARE_WORK(free_irqs_work, free_irqs_work_fn);
+
+#ifdef CONFIG_HIBERNATION
+void uml_chan_flush_free_irqs(void)
+{
+	flush_work(&free_irqs_work);
+}
+#endif
 
 int enable_chan(struct line *line)
 {
