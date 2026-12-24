@@ -460,9 +460,33 @@ __uml_setup("seccomp=", uml_seccomp_config,
 "    This is insecure and should only be used with a trusted userspace\n\n"
 );
 
+static bool nosetsid __initdata;
+
+static int __init uml_nosetsid_setup(char *str, int *add)
+{
+	if (*str != '\0')
+		return 0;
+	*add = 0;
+	nosetsid = true;
+	return 1;
+}
+
+__uml_setup("nosetsid", uml_nosetsid_setup,
+"nosetsid\n"
+"    Do not call setsid() during startup. This preserves the parent's\n"
+"    controlling terminal and foreground process group so SIGWINCH can be\n"
+"    delivered directly to UML when launched via a wrapper script or inside\n"
+"    a PID namespace. Note that fatal aborts signal the process group via\n"
+"    kill(0, SIGTERM), so only use this when UML is isolated (e.g. in a PID\n"
+"    namespace) or shares its lifecycle with the parent.\n\n"
+);
+
 void __init os_early_checks(void)
 {
 	int pid;
+
+	if (!nosetsid)
+		setsid();
 
 	/* Print out the core dump limits early */
 	check_coredump_limit();
